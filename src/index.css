@@ -125,10 +125,12 @@ body {
   unicode-bidi: plaintext;
 }
 
-::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
 ::-webkit-scrollbar-thumb:hover { background: #2a3144; }
 ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; }
 
 button {
   font-family: inherit;
@@ -446,6 +448,7 @@ button:disabled { cursor: default; }
 
 .list {
   overflow-y: auto;
+  overflow-x: hidden;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -501,6 +504,7 @@ button:disabled { cursor: default; }
   align-items: center;
   gap: 11px;
   padding: 11px 12px;
+  overflow: hidden;
 }
 
 .group-head.critical {
@@ -574,10 +578,13 @@ button:disabled { cursor: default; }
 .group-lead-btn .spin-icon { animation: spin 0.9s linear infinite; }
 
 .group-col-main {
-  flex: 1;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   text-align: start;
 }
@@ -586,11 +593,15 @@ button:disabled { cursor: default; }
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .group-sub-name {
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
   font-size: var(--fs-5);
   font-weight: 700;
   color: var(--text);
@@ -3875,6 +3886,7 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 2px 16px 12px;
   display: flex;
   flex-direction: column;
@@ -5507,6 +5519,7 @@ kbd {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 6px;
 }
