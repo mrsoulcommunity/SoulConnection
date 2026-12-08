@@ -177,12 +177,16 @@ export default function NetworkSettings({
   async function handleResetProto(p) {
     const d = PROTO_DEFAULTS[p];
     const prefix = p === 'socks' ? 'socks' : 'http';
-    await onUpdateChecked({
-      [`${prefix}Host`]: d.host,
-      [`${prefix}Port`]: d.port,
-      [`${prefix}Username`]: d.username,
-      [`${prefix}Password`]: d.password,
-    });
+    try {
+      await onUpdateChecked({
+        [`${prefix}Host`]: d.host,
+        [`${prefix}Port`]: d.port,
+        [`${prefix}Username`]: d.username,
+        [`${prefix}Password`]: d.password,
+      });
+    } catch {
+      /* toast already shown by onUpdateChecked */
+    }
   }
 
   async function handleSetDesired(v) {

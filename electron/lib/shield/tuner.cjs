@@ -164,7 +164,7 @@ class ShieldTuner extends EventEmitter {
 
         // Plain is measured first precisely so this shortcut exists: a healthy
         // unshielded connection means there is nothing to work around.
-        if (key === DEFAULT_KEY && r.ok && r.loss <= CLEAN_MAX_LOSS) {
+        if (!signal.aborted && key === DEFAULT_KEY && r.ok && r.loss <= CLEAN_MAX_LOSS) {
           this.emit('done', { best: DEFAULT_KEY, results, reason: 'clean-network' });
           return { best: DEFAULT_KEY, results, reason: 'clean-network' };
         }

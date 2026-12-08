@@ -5,28 +5,36 @@ import { useCallback } from 'react';
 // on the push channel (useMainState), and the settled state is re-read when
 // the sweep resolves rather than derived from events.
 export default function useShieldActions(main, showToast) {
-  const { set } = main;
+  const { activeProfileId, set } = main;
 
   const handleShieldTune = useCallback(async () => {
     try {
       set.setShieldProgress({ running: true, phase: 'start' });
-      set.setShield(await window.soul.shieldTune());
+      set.setShield(await window.soul.shieldTune(activeProfileId));
     } catch (err) {
       showToast(err.message || 'سنجش انجام نشد', 'error');
     } finally {
       set.setShieldProgress(null);
     }
-  }, [set, showToast]);
+  }, [activeProfileId, set, showToast]);
 
   const handleShieldCancel = useCallback(() => window.soul.shieldCancel?.(), []);
 
   const handleShieldClear = useCallback(async () => {
-    set.setShield(await window.soul.shieldClear());
-  }, [set]);
+    try {
+      set.setShield(await window.soul.shieldClear(activeProfileId));
+    } catch (err) {
+      showToast(err.message || 'پاک‌کردن نتایج ناموفق بود', 'error');
+    }
+  }, [activeProfileId, set, showToast]);
 
   const handleShieldManualKey = useCallback(async (key) => {
-    set.setShield(await window.soul.shieldSetManualKey(key));
-  }, [set]);
+    try {
+      set.setShield(await window.soul.shieldSetManualKey(key, activeProfileId));
+    } catch (err) {
+      showToast(err.message || 'تغییر روش سپر ناموفق بود', 'error');
+    }
+  }, [activeProfileId, set, showToast]);
 
   return { handleShieldTune, handleShieldCancel, handleShieldClear, handleShieldManualKey };
 }

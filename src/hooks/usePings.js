@@ -29,6 +29,7 @@ async function mapWithConcurrency(items, limit, worker) {
 // only the renders between frames are.
 export default function usePings() {
   const pingsRef = useRef({});
+  const pingGenRef = useRef({});
   const [pings, setPings] = useState(pingsRef.current);
   // The live batch measurement, or null. See handlePingAll.
   const sweepStateRef = useRef(null);
@@ -58,10 +59,21 @@ export default function usePings() {
   // Keeps the previous reading visible while a new one is in flight, so a
   // re-ping doesn't blank the row out and shift the layout under the cursor.
   const handlePing = useCallback(async (id, token, mode = 'tcp') => {
+    const cur = pingsRef.current[id];
+    // Preserve the last settled entry rather than capturing a transient
+    // 'measuring' state if the user double-clicked the ping pill.
+    const previous = cur?.status === 'measuring' ? cur.prevEntry : cur;
+    const gen = (pingGenRef.current[id] || 0) + 1;
+    pingGenRef.current[id] = gen;
     // `method` rides along so the "measured through the tunnel" marker doesn't
     // blink off and back on during a re-measure of the connected server.
-    const previous = pingsRef.current[id];
-    writePing(id, { status: 'measuring', prev: pingMs(previous), method: previous?.method });
+    writePing(id, {
+      status: 'measuring',
+      prev: pingMs(previous),
+      method: previous?.method,
+      prevEntry: previous,
+    });
+    const isLatest = () => pingGenRef.current[id] === gen;
     try {
       if (mode === 'real') {
         const res = await window.soul.testReal(id, token);
@@ -85,7 +97,7 @@ export default function usePings() {
               at: Date.now(),
             }
           : { status: 'fail', message: 'تونل پاسخی نداد', at: Date.now() };
-        writePing(id, entry);
+        if (isLatest()) writePing(id, entry);
         return pingMs(entry) ?? -1;
       }
 
@@ -94,18 +106,18 @@ export default function usePings() {
       // fail -- marking the row red would be inventing a result, so it goes
       // back to whatever it showed before.
       if (result && result.cancelled) {
-        writePing(id, previous);
+        if (isLatest()) writePing(id, previous);
         return null;
       }
       const entry = toEntry(result);
-      writePing(id, entry);
+      if (isLatest()) writePing(id, entry);
       return pingMs(entry) ?? -1;
     } catch (err) {
       if (mode === 'real' && /cancelled|abort/i.test(err?.message || '')) {
-        writePing(id, previous);
+        if (isLatest()) writePing(id, previous);
         return null;
       }
-      writePing(id, { status: 'fail', message: err.message, at: Date.now() });
+      if (isLatest()) writePing(id, { status: 'fail', message: err.message, at: Date.now() });
       return -1;
     }
   }, [writePing]);

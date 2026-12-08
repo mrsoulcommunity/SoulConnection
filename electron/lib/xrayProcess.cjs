@@ -82,7 +82,7 @@ class XrayProcess extends EventEmitter {
         this.emit('exit', -1);
       });
 
-      proc.on('exit', (code) => {
+      proc.on('exit', (code, sig) => {
         if (!isCurrent()) return;
         // Clear BEFORE emitting: a listener may react by starting a new tunnel
         // (that is exactly what auto-reconnect does), and it must not find this
@@ -91,8 +91,8 @@ class XrayProcess extends EventEmitter {
         this.emit('exit', code);
         if (!settled) {
           settled = true;
-          if (code === 0 || code === null) resolve();
-          else reject(new Error(`Xray exited with code ${code}:\n${this.logLines.join('')}`));
+          const why = sig ? `signal ${sig}` : `code ${code}`;
+          reject(new Error(`Xray exited with ${why}:\n${this.logLines.join('')}`));
         }
       });
 
@@ -117,8 +117,12 @@ class XrayProcess extends EventEmitter {
       proc.once('exit', finish);
       proc.kill();
       killTimer = setTimeout(() => {
-        // Still here after three seconds of SIGTERM: stop asking.
-        if (this.proc === proc) proc.kill('SIGKILL');
+        // Still here after three seconds of SIGTERM: stop asking and free the
+        // handle so an immediate start() does not see a dead/zombie proc.
+        if (this.proc === proc) {
+          try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+          this.proc = null;
+        }
         finish();
       }, 3000);
     });

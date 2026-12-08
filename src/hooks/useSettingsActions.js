@@ -56,14 +56,22 @@ export default function useSettingsActions(main, showToast) {
   }, [refresh, showToast]);
 
   const handleResetUsage = useCallback(async (id) => {
-    const updated = await window.soul.resetUsage(id);
-    set.setProfiles(updated);
-  }, [set]);
+    try {
+      const updated = await window.soul.resetUsage(id);
+      set.setProfiles(updated);
+    } catch (err) {
+      showToast(err.message || 'خطا در بازنشانی مصرف', 'error');
+    }
+  }, [set, showToast]);
 
   const handleResetAllUsage = useCallback(async () => {
-    const updated = await window.soul.resetAllUsage();
-    set.setProfiles(updated);
-  }, [set]);
+    try {
+      const updated = await window.soul.resetAllUsage();
+      set.setProfiles(updated);
+    } catch (err) {
+      showToast(err.message || 'خطا در بازنشانی مصرف', 'error');
+    }
+  }, [set, showToast]);
 
   const handleEmergencyDisableKillSwitch = useCallback(async () => {
     try {

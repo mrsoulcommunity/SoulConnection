@@ -39,14 +39,14 @@ class SessionPoller {
     this.stop();
     this.session = session;
     const run = async () => {
-      if (this.inFlight || !sameSession(this.session, session)) return;
-      this.inFlight = true;
+      if (this.inFlight === session.id || !sameSession(this.session, session)) return;
+      this.inFlight = session.id;
       try {
         await this.tick(session, () => sameSession(this.session, session));
       } catch {
         // A measurement is never allowed to take the connection with it.
       } finally {
-        this.inFlight = false;
+        if (this.inFlight === session.id) this.inFlight = false;
       }
     };
     if (this.immediate) run();

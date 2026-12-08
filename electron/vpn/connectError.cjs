@@ -55,7 +55,7 @@ function lastLine(message) {
     // XrayProcess's own wrapper. That line is our sentence, not xray's, and
     // quoting it back as "the detail" is how an English exit code ended up
     // being the only thing under a Persian heading when xray died quietly.
-    .filter((l) => l && !/^Xray exited with code/i.test(l));
+    .filter((l) => l && !/^Xray exited with (code|signal)/i.test(l));
   const line = lines[lines.length - 1] || '';
   return line.length > MAX_DETAIL ? `${line.slice(0, MAX_DETAIL)}…` : line;
 }

@@ -294,12 +294,17 @@ class SoulPool {
         if (signal) signal.removeEventListener('abort', onParentAbort);
       });
 
-    const probing = this._probeAll(profiles, { signal, emit });
+    const probeCtl = new AbortController();
+    const onParentAbortProbe = () => probeCtl.abort();
+    if (signal) signal.addEventListener('abort', onParentAbortProbe);
+    const probing = this._probeAll(profiles, { signal: probeCtl.signal, emit });
     // Neither may reject unobserved while we await the other.
     const probingSettled = probing.catch((err) => err);
 
     const reused = await verifying;
     if (reused) {
+      probeCtl.abort();
+      if (signal) signal.removeEventListener('abort', onParentAbortProbe);
       throwIfAborted(signal);
       this._rememberWinner(reused.profile);
       // Stage 1 is still in flight and its result is now moot; it holds only
@@ -308,7 +313,12 @@ class SoulPool {
       return reused;
     }
 
-    const alive = await probing;
+    let alive;
+    try {
+      alive = await probing;
+    } finally {
+      if (signal) signal.removeEventListener('abort', onParentAbortProbe);
+    }
     throwIfAborted(signal);
     if (!alive.length) {
       throw new Error('هیچ‌کدام از سرورهای سول کانکشن پاسخ ندادند. اتصال اینترنت خود را بررسی کنید.');

@@ -121,6 +121,30 @@ function splice(a, b) {
   b.on('close', () => a.destroy());
 }
 
+function formatIpv6(buf) {
+  const groups = [];
+  for (let i = 0; i < 16; i += 2) groups.push(buf.readUInt16BE(i));
+  // Find longest run of >= 2 zeros for RFC 5952 compression (so loopback is ::1).
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < 8; i++) {
+    if (groups[i] === 0) {
+      if (curStart === -1) { curStart = i; curLen = 1; }
+      else curLen++;
+      if (curLen > bestLen) { bestStart = curStart; bestLen = curLen; }
+    } else {
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  if (bestLen < 2) return groups.map((g) => g.toString(16)).join(':');
+  const head = groups.slice(0, bestStart).map((g) => g.toString(16)).join(':');
+  const tail = groups.slice(bestStart + bestLen).map((g) => g.toString(16)).join(':');
+  return `${head}::${tail}`;
+}
+
 function parseHttpTarget(line) {
   const parts = line.split(/\s+/);
   if (parts.length < 2) return null;
@@ -128,6 +152,14 @@ function parseHttpTarget(line) {
   const target = parts[1];
 
   if (method === 'CONNECT') {
+    if (target.startsWith('[')) {
+      const end = target.indexOf(']');
+      if (end !== -1) {
+        const host = target.slice(1, end);
+        const port = target[end + 1] === ':' ? (Number(target.slice(end + 2)) || 443) : 443;
+        return { host, port };
+      }
+    }
     const i = target.lastIndexOf(':');
     if (i === -1) return { host: target, port: 443 };
     return { host: target.slice(0, i).replace(/^\[|\]$/g, ''), port: Number(target.slice(i + 1)) || 443 };
@@ -140,8 +172,9 @@ function parseHttpTarget(line) {
   if (at !== -1) authority = authority.slice(at + 1);
   if (authority.startsWith('[')) {
     const end = authority.indexOf(']');
+    if (end === -1) return null;
     const host = authority.slice(1, end);
-    const port = Number(authority.slice(end + 2)) || 80;
+    const port = authority[end + 1] === ':' ? (Number(authority.slice(end + 2)) || 80) : 80;
     return { host, port };
   }
   const i = authority.lastIndexOf(':');
@@ -320,9 +353,7 @@ class Dispatcher extends EventEmitter {
       host = name.toString('utf8');
     } else if (atyp === 0x04) {
       addrBuf = await reader.bytes(16);
-      const parts = [];
-      for (let i = 0; i < 16; i += 2) parts.push(addrBuf.readUInt16BE(i).toString(16));
-      host = parts.join(':');
+      host = formatIpv6(addrBuf);
     } else {
       client.end(Buffer.from([SOCKS_VER, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
       return;
@@ -338,23 +369,31 @@ class Dispatcher extends EventEmitter {
       client.end(Buffer.from([SOCKS_VER, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
       return;
     }
+    this._track(up);
 
     // Our own handshake with the private inbound, which never requires auth.
     const upReader = new Reader(up);
-    up.write(Buffer.from([SOCKS_VER, 0x01, METHOD_NOAUTH]));
-    const upMethod = await upReader.bytes(2);
-    if (upMethod[0] !== SOCKS_VER || upMethod[1] !== METHOD_NOAUTH) {
-      up.destroy();
-      client.end(Buffer.from([SOCKS_VER, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
-      return;
-    }
-    const upRest = upReader.release();
-    up.write(Buffer.concat([reqHead, addrBuf, portBuf]));
-    if (upRest.length) client.write(upRest);
+    try {
+      up.write(Buffer.from([SOCKS_VER, 0x01, METHOD_NOAUTH]));
+      const upMethod = await upReader.bytes(2);
+      if (upMethod[0] !== SOCKS_VER || upMethod[1] !== METHOD_NOAUTH) {
+        upReader.release();
+        up.destroy();
+        client.end(Buffer.from([SOCKS_VER, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        return;
+      }
+      const upRest = upReader.release();
+      up.write(Buffer.concat([reqHead, addrBuf, portBuf]));
+      if (upRest.length) client.write(upRest);
 
-    const rest = reader.release();
-    if (rest.length) up.write(rest);
-    this._go(client, up, { route, host, port });
+      const rest = reader.release();
+      if (rest.length) up.write(rest);
+      this._go(client, up, { route, host, port });
+    } catch (err) {
+      try { upReader.release(); } catch { /* ignore */ }
+      if (!up.destroyed) up.destroy();
+      throw err;
+    }
   }
 
   _go(client, up, info) {

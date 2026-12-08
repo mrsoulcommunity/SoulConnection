@@ -37,11 +37,11 @@ async function allocatePorts({ settings = {}, useDispatcher = false, findFreePor
     let want = preferred;
     // Skip anything already handed out in this same allocation: findFreePort
     // only knows what the OS has bound, and nothing here is bound yet.
-    while (taken.has(want)) want++;
-    const port = await findFreePort(want);
+    while (want <= 65535 && taken.has(want)) want++;
+    const port = await findFreePort(want > 65535 ? 0 : want);
     // findFreePort can fall back to an OS-assigned ephemeral port, which is
     // free as far as the OS is concerned but could still be one we just picked.
-    const final = taken.has(port) ? await reserve(port + 1) : port;
+    const final = taken.has(port) ? await reserve(port >= 65535 ? 0 : port + 1) : port;
     taken.add(final);
     return final;
   };

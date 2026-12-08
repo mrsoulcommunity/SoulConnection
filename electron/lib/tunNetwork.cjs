@@ -114,9 +114,11 @@ async function currentDefaultRoute() {
 // outside the tunnel. An address that is already an IP needs no lookup.
 async function resolveServerIps(address) {
   if (!address) return [];
-  if (net.isIP(address)) return [address];
+  const clean = String(address).replace(/^\[|\]$/g, '');
+  if (net.isIPv4(clean)) return [clean];
+  if (net.isIP(clean)) return [];
   try {
-    const res = await dns.promises.lookup(address, { all: true, verbatim: false });
+    const res = await dns.promises.lookup(clean, { all: true, verbatim: false });
     return res.map((r) => r.address).filter((ip) => net.isIPv4(ip));
   } catch {
     return [];
@@ -167,8 +169,9 @@ class TunNetwork {
 
     // Record what we are about to do BEFORE doing it: a failure halfway through
     // still has to be fully undoable.
+    let ifaceName = String(ifIndex);
     this.applied = {
-      adapterName, ifIndex, serverIps,
+      adapterName, ifIndex, ifaceName, serverIps,
       gatewayIfIndex: def ? def.ifIndex : null,
       gatewayNextHop: def ? def.nextHop : null,
       dnsServers,
@@ -180,7 +183,10 @@ class TunNetwork {
       `name=${ifIndex}`, 'static', address, maskFromPrefix(prefixLength),
     ]);
     if (!r.ok) {
-      // Some Windows builds reject `name=<index>`; fall back to the literal name.
+      // Some Windows builds reject `name=<index>`; fall back to the literal name
+      // and keep using it for DNS / teardown so both halves agree.
+      ifaceName = adapterName;
+      this.applied.ifaceName = ifaceName;
       r = await run('netsh', [
         'interface', 'ip', 'set', 'address',
         `name=${adapterName}`, 'static', address, maskFromPrefix(prefixLength),
@@ -194,9 +200,11 @@ class TunNetwork {
     // 2. DNS on the tunnel adapter. Queries are hijacked by xray's routing
     //    (port 53 -> dns outbound) so these addresses never have to be
     //    reachable as such -- they only have to be what Windows hands to apps.
-    await run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${ifIndex}`, 'static', dnsServers[0], 'primary', 'validate=no']);
-    for (let i = 1; i < dnsServers.length; i++) {
-      await run('netsh', ['interface', 'ip', 'add', 'dnsservers', `name=${ifIndex}`, dnsServers[i], `index=${i + 1}`, 'validate=no']);
+    if (Array.isArray(dnsServers) && dnsServers.length > 0) {
+      await run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${ifaceName}`, 'static', dnsServers[0], 'primary', 'validate=no']);
+      for (let i = 1; i < dnsServers.length; i++) {
+        await run('netsh', ['interface', 'ip', 'add', 'dnsservers', `name=${ifaceName}`, dnsServers[i], `index=${i + 1}`, 'validate=no']);
+      }
     }
 
     // 3. Pin the proxy server outside the tunnel. Without this the outbound
@@ -243,8 +251,8 @@ class TunNetwork {
     for (const ip of state.serverIps || []) {
       await run('route', ['delete', ip, 'mask', '255.255.255.255']);
     }
-    if (state.ifIndex) {
-      await run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${state.ifIndex}`, 'dhcp']);
+    if (state.ifaceName || state.ifIndex) {
+      await run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${state.ifaceName || state.ifIndex}`, 'dhcp']);
     }
     await run('ipconfig', ['/flushdns']);
     this.log('[tun] routes removed');
@@ -277,6 +285,8 @@ class TunNetwork {
 }
 
 function maskFromPrefix(prefix) {
+  if (prefix <= 0) return '0.0.0.0';
+  if (prefix >= 32) return '255.255.255.255';
   const bits = ~((1 << (32 - prefix)) - 1) >>> 0;
   return [bits >>> 24, (bits >>> 16) & 255, (bits >>> 8) & 255, bits & 255].join('.');
 }

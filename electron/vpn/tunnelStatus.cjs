@@ -66,7 +66,6 @@ class TunnelStatusTracker {
 
     if (!session) {
       this._set(IDLE);
-      this.refreshBaseline();
       return;
     }
     this.probe();
@@ -76,18 +75,24 @@ class TunnelStatusTracker {
   // Deliberately never called on the connect path: a lookup at that moment
   // would delay the connection to answer a question nobody asked yet.
   refreshBaseline() {
-    if (this.baseline.inFlight) return;
+    if (this.session || this.baseline.inFlight) return;
     if (this.baseline.ip && Date.now() - this.baseline.at < BASELINE_TTL_MS) return;
     this.baseline.inFlight = true;
     this.lookupPublicIp({ timeoutMs: 7000 })
-      .then((info) => { this.baseline = { ip: info.ip, at: Date.now(), inFlight: false }; })
+      .then((info) => {
+        if (this.session) {
+          this.baseline = { ...this.baseline, inFlight: false };
+          return;
+        }
+        this.baseline = { ip: info.ip, at: Date.now(), inFlight: false };
+      })
       .catch(() => { this.baseline = { ...this.baseline, inFlight: false }; });
   }
 
   async probe() {
     const session = this.session;
-    if (!session || this.inFlight) return this.snapshot();
-    this.inFlight = true;
+    if (!session || this.inFlight === session.id) return this.snapshot();
+    this.inFlight = session.id;
     this._set({ phase: this.status.ip ? 'refreshing' : 'probing', message: null });
     try {
       const info = await this.lookupPublicIp({
@@ -114,7 +119,7 @@ class TunnelStatusTracker {
       this.log(`[tunnel-ip] ${err.message} ${err.detail || ''}`);
       this._set({ phase: 'error', message: err.message, checkedAt: Date.now() });
     } finally {
-      this.inFlight = false;
+      if (this.inFlight === session.id) this.inFlight = false;
     }
     return this.snapshot();
   }

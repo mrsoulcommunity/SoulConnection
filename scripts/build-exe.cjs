@@ -175,7 +175,7 @@ clearPreviousOutput();
 //    We don't fail the build here - we repair the output afterwards instead.
 let builderFailed = false;
 try {
-  run(`npx electron-builder --dir --config.directories.output="${buildOutputDir}"`);
+  run(`npx electron-builder --dir --${PORTABLE_ARCH} --config.directories.output="${buildOutputDir}"`);
 } catch (e) {
   builderFailed = true;
   console.log('\n[info] electron-builder --dir hit an error (likely antivirus interference). Repairing the unpacked app folder...');

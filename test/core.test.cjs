@@ -393,7 +393,7 @@ test('traffic is folded into the profile lifetime total exactly once', async () 
 
   const stored = core.store.get('profiles').find((p) => p.id === 'a');
   assert.equal(stored.totalBytes, 300);
-  assert.equal(profiles[0].lastUsedAt > 0, true);
+  assert.equal(stored.lastUsedAt > 0, true);
 });
 
 // ---- the session log ----

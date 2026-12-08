@@ -99,6 +99,9 @@ class Tunnel extends EventEmitter {
 
     let dispatcherActive = false;
     let probeHttpPort = ports.httpPort;
+    let exitedEarly = false;
+    const onEarlyExit = () => { exitedEarly = true; };
+    this.xray.once('exit', onEarlyExit);
 
     try {
       await this.xray.start(this.buildConfig(
@@ -116,6 +119,9 @@ class Tunnel extends EventEmitter {
           // per-app ones are lost -- and say so rather than silently degrading.
           await this.dispatcherHost.stop();
           await this.xray.stop();
+          exitedEarly = false;
+          this.xray.off('exit', onEarlyExit);
+          this.xray.once('exit', onEarlyExit);
           await this.xray.start(this.buildConfig(profile, {
             ...baseOpts,
             routingRules: routing.fallbackRules,
@@ -140,6 +146,11 @@ class Tunnel extends EventEmitter {
         });
       }
 
+      this.xray.off('exit', onEarlyExit);
+      if (exitedEarly) {
+        throw new Error('فرایند Xray هنگام راه‌اندازی متوقف شد');
+      }
+
       this.session = createSession({
         profileId: profile.id,
         profileName: profile.name || '',
@@ -150,6 +161,7 @@ class Tunnel extends EventEmitter {
       });
       return this.session;
     } catch (err) {
+      this.xray.off('exit', onEarlyExit);
       // Everything that went in has to come back out, in reverse order, before
       // the error reaches the caller. A surviving xray is not harmless: start()
       // rejects outright while one is alive, so every later connect would fail

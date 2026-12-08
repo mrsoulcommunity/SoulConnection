@@ -59,6 +59,7 @@ export default function CommandPalette({
 }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef(null);
   const listRef = useRef(null);
   // One command at a time. `run` is async and several of them open another
   // dialog; a second Enter arriving between the two would fire the row twice.
@@ -221,6 +222,7 @@ export default function CommandPalette({
         <div className="cp-search">
           <Icon name="search" size={16} />
           <input
+            ref={inputRef}
             autoFocus
             type="text"
             className="cp-input"
@@ -234,7 +236,11 @@ export default function CommandPalette({
             onChange={(e) => setQuery(e.target.value)}
           />
           {query && (
-            <button className="icon-btn ghost cp-clear" aria-label="پاک‌کردن جستجو" onClick={() => setQuery('')}>
+            <button
+              className="icon-btn ghost cp-clear"
+              aria-label="پاک‌کردن جستجو"
+              onClick={() => { setQuery(''); inputRef.current?.focus(); }}
+            >
               <Icon name="close" size={14} />
             </button>
           )}

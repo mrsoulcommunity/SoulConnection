@@ -80,6 +80,7 @@ export default function UpdatePanel({
 
   useEffect(() => {
     if (!update?.autoInstallAt) return undefined;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, [update?.autoInstallAt]);
@@ -161,7 +162,7 @@ export default function UpdatePanel({
                 transform: `scaleX(${status === 'verifying'
                   ? 1
                   : armed
-                    ? seconds / ((update.autoInstallDelayMs || 15000) / 1000)
+                    ? Math.max(0, Math.min(1, seconds / ((update.autoInstallDelayMs || 15000) / 1000)))
                     : pct / 100})`,
               }}
             />

@@ -350,7 +350,7 @@ vpn.on('changed', () => sendState());
 const briefProfile = (p) => (p ? { id: p.id, name: p.name, address: p.address } : null);
 
 function getSettings() {
-  const raw = store.get('settings', {});
+  const raw = store.get('settings', {}) || {};
   // One-time migration: the old autoConnect toggle became runLocalProxyOnStartup
   // (same trigger -- connect to the last active profile at launch -- but no
   // longer auto-enables system proxy as a side effect). Idempotent: once
@@ -467,18 +467,25 @@ function buildTrayMenu() {
       submenu: serverItems.length ? serverItems : [{ label: 'کانفیگی وجود ندارد', enabled: false }],
     },
     { type: 'separator' },
-    { label: 'باز کردن Soul Connection', click: () => mainWindow && mainWindow.show() },
+    { label: 'باز کردن Soul Connection', click: () => showMainWindow() },
     {
       label: 'تنظیمات',
       click: () => {
-        if (!mainWindow) return;
-        mainWindow.show();
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        showMainWindow();
         mainWindow.webContents.send('open-settings');
       },
     },
     { type: 'separator' },
     { label: 'خروج', click: () => { isQuitting = true; app.quit(); } },
   ]);
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
 }
 
 const APP_ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
@@ -585,7 +592,7 @@ function createWindow() {
   mainWindow.webContents.once('did-finish-load', sendWindowState);
 
   mainWindow.on('close', (e) => {
-    if (!isQuitting && getSettings().minimizeToTray) {
+    if (!isQuitting && tray && getSettings().minimizeToTray) {
       e.preventDefault();
       mainWindow.hide();
     }
@@ -599,7 +606,7 @@ function createTray() {
   try {
     tray = new Tray(icon);
     tray.setContextMenu(buildTrayMenu());
-    tray.on('click', () => mainWindow && mainWindow.show());
+    tray.on('click', () => showMainWindow());
   } catch {
     tray = null;
   }
@@ -680,9 +687,9 @@ app.whenReady().then(async () => {
   // listening on it, a pair of /1 routes into an adapter that died with the
   // process, and possibly a Kill Switch block. None of those endings run the
   // normal teardown, so the core reconciles all of them here -- touching only
-  // what is unmistakably ours -- and samples the un-tunnelled baseline address
-  // while it is still meaningful to do so.
-  vpn.recoverFromUnclean().catch(() => {});
+  // what is unmistakably ours -- before auto-connect runs, so stale-route
+  // cleanup cannot remove routes a new TUN tunnel just installed.
+  await vpn.recoverFromUnclean().catch(() => {});
 
   // If this launch is the one right after an update installed itself, put the
   // user back on the server they were using.
@@ -699,7 +706,7 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    else mainWindow.show();
+    else showMainWindow();
   });
 });
 
@@ -842,9 +849,16 @@ ipcMain.handle('settings:setMode', async (_e, mode) => {
   if (vpn.state !== 'disconnected') throw new Error('اول باید قطع اتصال کنی');
 
   if (mode === 'tun' && !(await isElevated())) {
+    const prev = vpn.connectionMode;
+    // Persist and flush before relaunchElevated() calls app.exit(0), so the
+    // elevated instance wakes up in tunnel mode; roll back if UAC is denied.
+    vpn.connectionMode = mode;
+    store.flush();
     notify('اجرای مجدد با دسترسی مدیر', 'حالت تانل نیاز به دسترسی مدیر دارد. برنامه به‌زودی دوباره باز می‌شود…');
     const relaunched = await relaunchElevated(app);
     if (!relaunched) {
+      vpn.connectionMode = prev;
+      store.flush();
       throw new Error('برای فعال‌سازی حالت تانل باید درخواست دسترسی مدیر (UAC) رو تایید کنی');
     }
     return mode; // unreachable in practice -- app.exit() fires inside relaunchElevated
@@ -878,15 +892,14 @@ ipcMain.handle('profiles:addLink', (_e, text) => {
 ipcMain.handle('profiles:addCustom', (_e, fields) => {
   const profile = buildCustomProfile(fields);
   const profiles = store.get('profiles', []);
-  profiles.push(profile);
-  store.set('profiles', profiles);
+  store.set('profiles', [...profiles, profile]);
   return profile;
 });
 
 ipcMain.handle('profiles:delete', async (_e, id) => {
   if (store.get('activeProfileId') === id) {
     await vpn.disconnect({ reason: 'profile-deleted' });
-    store.set('activeProfileId', null);
+    if (store.get('activeProfileId') === id) store.set('activeProfileId', null);
   }
   const profiles = store.get('profiles', []).filter((p) => p.id !== id);
   store.set('profiles', profiles);
@@ -967,27 +980,30 @@ ipcMain.handle('subscriptions:add', async (_e, url) => {
   if (!parsed.length) throw new Error('هیچ کانفیگی در این ساب‌اسکریپشن پیدا نشد');
   const usage = parseSubscriptionUserinfo(headers['subscription-userinfo']);
   const sub = { id: newId(), url, name: url, createdAt: Date.now(), lastUpdated: Date.now(), configCount: parsed.length, usage };
-  parsed.forEach((p) => { p.subId = sub.id; });
+  const tagged = parsed.map((p) => ({ ...p, subId: sub.id }));
 
   const subs = store.get('subscriptions', []);
-  subs.push(sub);
-  store.set('subscriptions', subs);
+  store.set('subscriptions', [...subs, sub]);
 
-  const profiles = store.get('profiles', []).concat(parsed);
+  const profiles = store.get('profiles', []).concat(tagged);
   store.set('profiles', profiles);
-  return { subscription: sub, profiles: parsed };
+  return { subscription: sub, profiles: tagged };
 });
 
 async function refreshSubscription(subId) {
-  const subs = store.get('subscriptions', []);
-  const sub = subs.find((s) => s.id === subId);
-  if (!sub) throw new Error('ساب‌اسکریپشن پیدا نشد');
-  const { text, headers } = await fetchText(sub.url);
+  const subSnapshot = store.get('subscriptions', []).find((s) => s.id === subId);
+  if (!subSnapshot) throw new Error('ساب‌اسکریپشن پیدا نشد');
+  const { text, headers } = await fetchText(subSnapshot.url);
   const parsed = parseMany(text);
   // Never let a broken/blocked/rate-limited response wipe the whole group:
   // replacing N working configs with zero is far worse than a failed refresh.
   if (!parsed.length) throw new Error('هیچ کانفیگی در این ساب‌اسکریپشن پیدا نشد');
   const usage = parseSubscriptionUserinfo(headers['subscription-userinfo']);
+
+  // Re-read after await so concurrent adds/deletes/traffic updates are never overwritten.
+  const subs = store.get('subscriptions', []);
+  const liveSub = subs.find((s) => s.id === subId);
+  if (!liveSub) throw new Error('ساب‌اسکریپشن پیدا نشد');
 
   const allProfiles = store.get('profiles', []);
   const previousByLink = new Map();
@@ -1017,21 +1033,29 @@ async function refreshSubscription(subId) {
   });
 
   const activeId = store.get('activeProfileId');
-  const nextProfiles = allProfiles.filter((p) => p.subId !== subId).concat(refreshed);
-  // Only a server genuinely dropped from the feed should end the session.
-  const activeVanished = activeId && !nextProfiles.some((p) => p.id === activeId);
-  store.set('profiles', nextProfiles);
+  const activeVanished = activeId
+    && allProfiles.some((p) => p.id === activeId && p.subId === subId)
+    && !refreshed.some((p) => p.id === activeId);
+
   if (activeVanished) {
-    store.set('activeProfileId', null);
     if (vpn.state !== 'disconnected') await vpn.disconnect({ reason: 'server-vanished' });
+    if (store.get('activeProfileId') === activeId) store.set('activeProfileId', null);
   }
 
-  sub.lastUpdated = Date.now();
-  sub.configCount = refreshed.length;
-  if (usage) sub.usage = usage;
-  store.set('subscriptions', subs);
+  const freshProfiles = store.get('profiles', []);
+  const nextProfiles = freshProfiles.filter((p) => p.subId !== subId).concat(refreshed);
+  store.set('profiles', nextProfiles);
 
-  return { subscription: sub, profiles: refreshed };
+  const updatedSub = {
+    ...liveSub,
+    lastUpdated: Date.now(),
+    configCount: refreshed.length,
+    ...(usage ? { usage } : {}),
+  };
+  const nextSubs = store.get('subscriptions', []).map((s) => (s.id === subId ? updatedSub : s));
+  store.set('subscriptions', nextSubs);
+
+  return { subscription: updatedSub, profiles: refreshed };
 }
 
 async function refreshAllSubscriptions() {
@@ -1080,14 +1104,15 @@ ipcMain.handle('subscriptions:refresh', async (_e, subId) => {
 });
 
 ipcMain.handle('subscriptions:delete', async (_e, subId) => {
-  const remaining = store.get('profiles', []).filter((p) => p.subId !== subId);
   const removedIds = new Set(
     store.get('profiles', []).filter((p) => p.subId === subId).map((p) => p.id)
   );
   if (removedIds.has(store.get('activeProfileId'))) {
     await vpn.disconnect({ reason: 'subscription-deleted' });
-    store.set('activeProfileId', null);
+    if (removedIds.has(store.get('activeProfileId'))) store.set('activeProfileId', null);
   }
+  // Re-read after disconnect so _persistTraffic() updates on other profiles survive.
+  const remaining = store.get('profiles', []).filter((p) => p.subId !== subId);
   store.set('profiles', remaining);
   store.set('subscriptions', store.get('subscriptions', []).filter((s) => s.id !== subId));
   return remaining;
@@ -1442,8 +1467,20 @@ function validateSettingsPatch(patch) {
   return clean;
 }
 
+const LIVE_LOCKED_SETTINGS = new Set([
+  'socksHost', 'socksPort', 'socksUsername', 'socksPassword',
+  'httpHost', 'httpPort', 'httpUsername', 'httpPassword',
+  'tunDns',
+]);
+
 ipcMain.handle('settings:update', async (_e, patch) => {
   const clean = validateSettingsPatch(patch);
+
+  for (const key of LIVE_LOCKED_SETTINGS) {
+    if (key in clean && vpn.state !== 'disconnected') {
+      throw new Error('برای تغییر تنظیمات پروکسی محلی یا DNS اول باید قطع اتصال کنی');
+    }
+  }
 
   if ('socksPort' in clean || 'httpPort' in clean) {
     const prospective = { ...getSettings(), ...clean };
@@ -1455,9 +1492,17 @@ ipcMain.handle('settings:update', async (_e, patch) => {
   if ('killSwitchEnabled' in clean) {
     if (clean.killSwitchEnabled) {
       if (!(await isElevated())) {
+        if (vpn.state !== 'disconnected') {
+          throw new Error('برای فعال‌سازی Kill Switch و اجرای مجدد با دسترسی مدیر، اول قطع اتصال کن');
+        }
+        const prev = getSettings().killSwitchEnabled;
+        updateSettings({ ...clean, killSwitchEnabled: true });
+        store.flush();
         notify('اجرای مجدد با دسترسی مدیر', 'Kill Switch نیاز به دسترسی مدیر دارد. برنامه به‌زودی دوباره باز می‌شود…');
         const relaunched = await relaunchElevated(app);
         if (!relaunched) {
+          updateSettings({ killSwitchEnabled: prev });
+          store.flush();
           throw new Error('برای فعال‌سازی Kill Switch باید درخواست دسترسی مدیر (UAC) رو تایید کنی');
         }
         return; // unreachable in practice -- app.exit() fires inside relaunchElevated
@@ -1591,11 +1636,16 @@ ipcMain.handle('shield:tune', async (_e, profileId) => {
   return shieldManager.state(profile);
 });
 ipcMain.handle('shield:cancel', () => { shieldManager.cancel(); return true; });
-ipcMain.handle('shield:clear', () => { shieldManager.clear(); return shieldManager.state(shieldTarget(null)); });
-ipcMain.handle('shield:setManualKey', (_e, key) => {
+ipcMain.handle('shield:clear', (_e, profileId) => {
+  shieldManager.clear();
+  return shieldManager.state(shieldTarget(profileId));
+});
+ipcMain.handle('shield:setManualKey', (_e, payload) => {
+  const key = typeof payload === 'string' ? payload : payload?.key;
+  const profileId = typeof payload === 'string' ? null : payload?.profileId;
   if (!isShieldKey(key)) throw new Error('پروفایل نامعتبر است');
   store.set('shieldManualKey', key);
-  return shieldManager.state(shieldTarget(null));
+  return shieldManager.state(shieldTarget(profileId));
 });
 
 ipcMain.handle('updater:state', () => updateManager.getState());
@@ -1698,10 +1748,24 @@ ipcMain.handle('app:importBackup', async () => {
     // Routed through the same whitelist + type/range validation as
     // settings:update rather than merged wholesale: a backup file is untrusted
     // input like any other, and this one gets to set ports and listen hosts.
-    updateSettings(validateSettingsPatch(data.settings));
+    const cleanSettings = validateSettingsPatch(data.settings);
+    const prospective = { ...getSettings(), ...cleanSettings };
+    if (prospective.socksPort === prospective.httpPort) {
+      delete cleanSettings.socksPort;
+      delete cleanSettings.httpPort;
+    }
+    if (cleanSettings.killSwitchEnabled && !(await isElevated())) {
+      cleanSettings.killSwitchEnabled = false;
+    }
+    updateSettings(cleanSettings);
+    if ('killSwitchEnabled' in cleanSettings) {
+      await vpn.killSwitch.onSettingChanged(cleanSettings.killSwitchEnabled, { connected: false });
+    }
     app.setLoginItemSettings({ openAtLogin: !!getSettings().launchOnStartup });
     scheduleSubAutoUpdate();
     invalidateRoutingCache();
+    vpn.restartHealth();
+    vpn.syncSystemProxy('backup-import', true).then(() => sendState());
   }
   store.set('activeProfileId', null);
   return { canceled: false, profiles: profiles.length, dropped };
@@ -1834,6 +1898,7 @@ async function rankByTcp(profiles, limit = 8, signal = null) {
 ipcMain.handle('connection:connectBest', async () => {
   const profiles = store.get('profiles', []);
   if (!profiles.length) throw new Error('کانفیگی برای انتخاب وجود ندارد');
+  if (store.get('soulModeEnabled', false)) store.set('soulModeEnabled', false);
   if (profiles.length === 1) {
     await vpn.connect(profiles[0].id, { reason: 'best' });
     return { connectionState: vpn.state, profile: briefProfile(profiles[0]) };

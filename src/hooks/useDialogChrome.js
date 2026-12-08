@@ -172,7 +172,7 @@ export default function useDialogChrome({ onClose, escape = true, refocusKey } =
     if (!items.length) { e.preventDefault(); return; }
     const first = items[0];
     const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
       e.preventDefault();
       last.focus();
     } else if (!e.shiftKey && document.activeElement === last) {

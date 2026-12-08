@@ -25,9 +25,9 @@ export default function useConnection(main, showToast) {
   const soulSweeping = !!soulProgress
     && ['fetching', 'probing', 'testing', 'connecting'].includes(soulProgress.phase);
   // A sweep in any of its phases can be called off, not just once main has
-  // reached 'connecting'. Until this covered the earlier phases there was a
-  // stretch of several seconds with no way to stop a running sweep.
-  const soulCancelable = soulSweeping || connectionState === 'connecting';
+  // reached 'connecting'. Only Soul-owned sweeps/connects are cancelable here --
+  // a regular manual connect must not turn the pool row into a cancel button.
+  const soulCancelable = soulSweeping || (soulMode && connectionState === 'connecting');
 
   const heroPhase = useMemo(() => {
     if (connectionState !== 'disconnected') return connectionState;
@@ -36,7 +36,7 @@ export default function useConnection(main, showToast) {
   }, [connectionState, soulSweeping, busy]);
 
   const handleToggleConnect = useCallback(async () => {
-    if (busy) return;
+    if (busy || connectionState === 'disconnecting') return;
     setBusy(true);
     try {
       if (connectionState === 'connected' || connectionState === 'connecting') {
@@ -68,10 +68,34 @@ export default function useConnection(main, showToast) {
     }
   }, [busy, connectionState, activeProfileId, soulMode, settings, profiles.length, set, showToast]);
 
+  const handleConnectBest = useCallback(async () => {
+    if (busy || connectionState === 'disconnecting') return;
+    setBusy(true);
+    if (soulMode) {
+      set.setSoulMode(false);
+      set.setSoulProgress(null);
+    }
+    try {
+      const r = await window.soul.connectBest();
+      if (r?.profile) {
+        set.setActiveProfileId(r.profile.id);
+        showToast(`بهترین سرور انتخاب شد: ${r.profile.name}`);
+      }
+    } catch (err) {
+      showToast(err.message || 'خطا در اتصال', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, connectionState, soulMode, set, showToast]);
+
   // Connect regardless of current state (used by the finder's result cards).
   const handleConnectTo = useCallback(async (id) => {
     if (busy) return;
     setBusy(true);
+    if (soulMode) {
+      set.setSoulMode(false);
+      set.setSoulProgress(null);
+    }
     try {
       await window.soul.connect(id);
     } catch (err) {
@@ -79,7 +103,7 @@ export default function useConnection(main, showToast) {
     } finally {
       setBusy(false);
     }
-  }, [busy, showToast]);
+  }, [busy, soulMode, set, showToast]);
 
   const handleDisconnect = useCallback(async () => {
     if (busy) return;
@@ -179,6 +203,7 @@ export default function useConnection(main, showToast) {
     soulRefreshing,
     heroPhase,
     handleToggleConnect,
+    handleConnectBest,
     handleConnectTo,
     handleDisconnect,
     handleSelect,

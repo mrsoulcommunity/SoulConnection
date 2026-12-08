@@ -2,6 +2,7 @@
 const net = require('net');
 
 function isPortFree(port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return Promise.resolve(false);
   return new Promise((resolve) => {
     const tester = net.createServer();
     tester.once('error', () => resolve(false));
@@ -28,7 +29,8 @@ function ephemeralPort() {
 
 async function findFreePort(preferredPort) {
   if (await isPortFree(preferredPort)) return preferredPort;
-  for (let port = preferredPort + 1; port < preferredPort + 200; port++) {
+  const start = Number.isInteger(preferredPort) ? preferredPort : 10808;
+  for (let port = start + 1; port < start + 200 && port <= 65535; port++) {
     if (await isPortFree(port)) return port;
   }
 

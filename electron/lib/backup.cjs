@@ -48,7 +48,7 @@ function sanitizeSubscriptions(raw) {
     // field is a number, because the sidebar draws a progress bar from it.
     if (s.usage && typeof s.usage === 'object') {
       const usage = {};
-      for (const k of ['upload', 'download', 'total', 'expire']) {
+      for (const k of ['upload', 'download', 'total', 'expire', 'uploadBytes', 'downloadBytes', 'totalBytes', 'expireAt']) {
         if (Number.isFinite(s.usage[k])) usage[k] = s.usage[k];
       }
       if (Object.keys(usage).length) sub.usage = usage;

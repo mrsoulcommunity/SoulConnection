@@ -14,7 +14,7 @@ const ALL_RULES = [RULE_BLOCK, RULE_ALLOW_XRAY, RULE_ALLOW_LOOPBACK];
 
 function run(args) {
   return new Promise((resolve, reject) => {
-    execFile('netsh.exe', args, (err, stdout, stderr) => {
+    execFile('netsh.exe', args, { windowsHide: true }, (err, stdout, stderr) => {
       if (err) return reject(new Error(stderr || err.message));
       resolve(stdout);
     });

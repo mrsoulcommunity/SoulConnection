@@ -23,6 +23,12 @@
 
     ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
     ${If} $0 != ""
+      ; Strip any trailing backslash from InstallLocation before appending one,
+      ; so both "C:\...\App" and "C:\...\App\" compare identically to "$EXEDIR\".
+      StrCpy $1 $0 1 -1
+      ${If} $1 == "\"
+        StrCpy $0 $0 -1
+      ${EndIf}
       ; Trailing separators on both sides, so that "...\Soul Connection Beta"
       ; does not count as being inside "...\Soul Connection".
       StrLen $1 "$0\"

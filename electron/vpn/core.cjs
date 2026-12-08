@@ -214,10 +214,11 @@ class VpnCore extends EventEmitter {
       if (!profileId) throw new Error('سروری انتخاب نشد');
       return await this._open(profileId, activity, reason);
     } catch (err) {
-      // _open() owns the state once it has started; a failure before that has
-      // to put the machine back where it found it. If the previous tunnel is
-      // still up, "back" is `connected`, not `disconnected`.
-      if (this.machine.state === 'connecting') {
+      // _open() owns the state once it has started, and another command that
+      // cancelled this activity (disconnect, explicit connect, cancelPending)
+      // already owns the transition it triggered. Only roll back when this
+      // sweep itself failed before reaching _open().
+      if (!activity.cancelled && this.machine.activity === activity && this.machine.state === 'connecting') {
         if (wasConnected && this.session) this.machine.to('connected', { reason: `${reason}-kept` });
         else this.machine.to('disconnected', { reason: `${reason}-failed` });
       }
@@ -233,10 +234,13 @@ class VpnCore extends EventEmitter {
    * This is "cancel", not "disconnect".
    */
   cancelPending(reason = 'cancelled') {
+    const active = this.machine.activity;
+    const inOpen = !!(active && active._inOpen);
     const cancelled = this.machine.cancelActivity(reason);
     // A sweep is the only thing that can leave the machine sitting in
-    // `connecting` with nothing on the way; put it back where it belongs.
-    if (cancelled && this.machine.state === 'connecting') {
+    // `connecting` with nothing on the way; put it back where it belongs,
+    // unless _open() has already entered tunnel.open() and will settle it.
+    if (cancelled && !inOpen && this.machine.state === 'connecting') {
       this.machine.to(this.session ? 'connected' : 'disconnected', { reason });
     }
     return cancelled;
@@ -265,6 +269,7 @@ class VpnCore extends EventEmitter {
     return this.machine.exclusive(async () => {
       // Queued behind something else that has since been cancelled by the user.
       activity.throwIfCancelled();
+      activity._inOpen = true;
 
       const mode = this.connectionMode;
       // Announced before the old tunnel comes down, not after: the seconds
@@ -303,7 +308,9 @@ class VpnCore extends EventEmitter {
         // and leave the teardown to whatever runs next.
         if (!activity.live) {
           await this.tunnel.close();
-          this.machine.to('disconnected', { reason: `${reason}-cancelled` });
+          if (!this.machine.activity || this.machine.activity === activity) {
+            this.machine.to('disconnected', { reason: `${reason}-cancelled` });
+          }
           this.emit('changed');
           throw Activity.cancelled();
         }
@@ -321,12 +328,18 @@ class VpnCore extends EventEmitter {
         // A cancellation has already put everything back where it belongs, and
         // is not a failure to explain to the user.
         if (Activity.isCancellation(err)) throw err;
+        if (this.session) {
+          this._detachSubsystems(this.session, `${reason}-failed`);
+          try { await this.tunnel.close(); } catch { /* best effort */ }
+        }
         this.machine.to('disconnected', { reason: `${reason}-failed` });
         // A half-built session may have left Windows pointed at a port that
         // never came up.
         await this._reconcileProxy('connect-failed');
         this.emit('changed');
         throw this.describeConnectError(err, mode);
+      } finally {
+        activity._inOpen = false;
       }
     });
   }
@@ -341,6 +354,11 @@ class VpnCore extends EventEmitter {
       await this._reconcileProxy('disconnect');
       this._detachSubsystems(session, reason);
       await this.tunnel.close();
+      // Sample the un-tunnelled baseline IP only AFTER tunnel.close() has torn
+      // down the TUN routes, never while traffic is still leaving via the VPN.
+      if (reason !== 'switch' && reason !== 'shutdown') {
+        this.tunnelStatus.refreshBaseline();
+      }
     } finally {
       this.retiring = false;
     }
@@ -391,10 +409,13 @@ class VpnCore extends EventEmitter {
     const total = moved.uplink + moved.downlink;
     if (!total || !session) return;
     const profiles = this.store.get('profiles', []);
-    const profile = profiles.find((p) => p.id === session.profileId);
-    if (!profile) return;
-    profile.totalBytes = (profile.totalBytes || 0) + total;
-    this.store.set('profiles', profiles);
+    let changed = false;
+    const next = profiles.map((p) => {
+      if (p.id !== session.profileId) return p;
+      changed = true;
+      return { ...p, totalBytes: (p.totalBytes || 0) + total };
+    });
+    if (changed) this.store.set('profiles', next);
   }
 
   // One line of history per finished tunnel. Unlike the lifetime byte total
@@ -418,30 +439,59 @@ class VpnCore extends EventEmitter {
 
   _stampLastUsed(profileId) {
     const profiles = this.store.get('profiles', []);
-    const p = profiles.find((x) => x.id === profileId);
-    if (!p) return; // pool servers live outside the user's list
-    p.lastUsedAt = Date.now();
-    this.store.set('profiles', profiles);
+    let changed = false;
+    const next = profiles.map((x) => {
+      if (x.id !== profileId) return x;
+      changed = true;
+      return { ...x, lastUsedAt: Date.now() };
+    });
+    if (changed) this.store.set('profiles', next);
   }
 
   // ---- the tunnel dropping on its own ----
 
   async _handleDrop(session) {
-    this.machine.to('disconnected', { reason: 'drop' });
-    this._detachSubsystems(session, 'drop');
-    // The tunnel died under it -- the dispatcher would keep accepting
-    // connections and forwarding them into ports nothing is listening on, and
-    // tunnel-mode routes would point into an adapter that no longer exists.
-    await this.tunnel.cleanupAfterDrop();
-    // The listener Windows was pointed at is gone, so the proxy has to come off
-    // or the user has no internet while we retry. Intent is preserved, so a
-    // successful reconnect re-applies it automatically.
-    await this._reconcileProxy('drop');
-    this.emit('changed');
+    // Cleanup runs inside the exclusive lock so a concurrent connect() or
+    // disconnect() cannot interleave its dispatcher/TUN setup with our teardown.
+    const shouldReconnect = await this.machine.exclusive(async () => {
+      // A new session already opened ahead of us: only fold the dropped
+      // session's traffic/history if needed, and leave the new tunnel alone.
+      if (this.session) {
+        if (session && !sameSession(this.session, session)) {
+          const moved = this.telemetry.takeTraffic();
+          this._persistTraffic(session, moved);
+          this._recordSession(session, moved, 'drop');
+        }
+        return false;
+      }
 
-    // Block immediately -- before any reconnect attempt -- so the gap while we
-    // are retrying never leaks traffic. A successful reconnect lifts it again.
-    await this.killSwitch.onSessionEnded();
+      // If a user-initiated connect or selection sweep is already in flight,
+      // clean up the dead resources without clobbering its state or activity.
+      const userBusy = !!(this.machine.activity && this.machine.activity.kind !== 'reconnect');
+      if (!userBusy) {
+        this.machine.to('disconnected', { reason: 'drop' });
+      }
+      this._detachSubsystems(session, 'drop');
+      // The tunnel died under it -- the dispatcher would keep accepting
+      // connections and forwarding them into ports nothing is listening on, and
+      // tunnel-mode routes would point into an adapter that no longer exists.
+      await this.tunnel.cleanupAfterDrop();
+      // Sample the baseline only once TUN routes are gone.
+      if (!userBusy) this.tunnelStatus.refreshBaseline();
+      // The listener Windows was pointed at is gone, so the proxy has to come off
+      // or the user has no internet while we retry. Intent is preserved, so a
+      // successful reconnect re-applies it automatically.
+      await this._reconcileProxy('drop');
+      this.emit('changed');
+
+      // Block immediately -- before any reconnect attempt -- so the gap while we
+      // are retrying never leaks traffic. A successful reconnect lifts it again.
+      await this.killSwitch.onSessionEnded();
+
+      return !userBusy;
+    });
+
+    if (!shouldReconnect) return;
 
     if (!this.getSettings().autoReconnect) {
       this.notify('اتصال قطع شد', 'تونل به‌طور غیرمنتظره قطع شد.', 'connection');
@@ -449,29 +499,33 @@ class VpnCore extends EventEmitter {
     }
 
     const profileId = session ? session.profileId : this.store.get('activeProfileId', null);
-    const attempt = profileId ? this.reconnectPolicy.next() : null;
-    if (!attempt) {
-      this.notify('اتصال قطع شد', 'تلاش برای اتصال مجدد ناموفق بود.', 'connection');
-      this.reconnectPolicy.reset();
-      return;
-    }
+    if (!profileId) return;
 
-    this.notify('اتصال قطع شد', `در حال تلاش برای اتصال مجدد (${attempt.attempt}/${attempt.of})…`, 'connection');
     const activity = this.machine.beginActivity('reconnect', 'drop');
     try {
-      // Cancellable, unlike the bare setTimeout this replaces: a user who
-      // disconnected during the countdown used to get reconnected anyway,
-      // because nothing re-checked their intent after the wait.
-      await delay(attempt.delayMs, activity.signal);
-      activity.throwIfCancelled();
-      const target = await this.selectOnReconnect({ profileId, signal: activity.signal });
-      activity.throwIfCancelled();
-      await this._open(target || profileId, activity, 'reconnect');
-    } catch (err) {
-      if (Activity.isCancellation(err)) return;
-      // xray's own exit event fires again on the next failure, and the attempt
-      // cap above governs how often this repeats.
-      this.log(`[vpn] reconnect failed: ${err.message}`);
+      while (activity.live) {
+        const attempt = this.reconnectPolicy.next();
+        if (!attempt) {
+          this.notify('اتصال قطع شد', 'تلاش برای اتصال مجدد ناموفق بود.', 'connection');
+          this.reconnectPolicy.reset();
+          break;
+        }
+        this.notify('اتصال قطع شد', `در حال تلاش برای اتصال مجدد (${attempt.attempt}/${attempt.of})…`, 'connection');
+        try {
+          // Cancellable, unlike the bare setTimeout this replaces: a user who
+          // disconnected during the countdown used to get reconnected anyway,
+          // because nothing re-checked their intent after the wait.
+          await delay(attempt.delayMs, activity.signal);
+          activity.throwIfCancelled();
+          const target = await this.selectOnReconnect({ profileId, signal: activity.signal });
+          activity.throwIfCancelled();
+          await this._open(target || profileId, activity, 'reconnect');
+          break;
+        } catch (err) {
+          if (Activity.isCancellation(err)) break;
+          this.log(`[vpn] reconnect failed: ${err.message}`);
+        }
+      }
     } finally {
       activity.end();
     }

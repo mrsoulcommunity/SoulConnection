@@ -88,15 +88,19 @@ export default function ContextMenu({ x, y, title, items, onClose }) {
         onClose();
         break;
       case 'ArrowDown':
+        if (!list.length) break;
         list[(i + 1) % list.length]?.focus();
         break;
       case 'ArrowUp':
-        list[(i - 1 + list.length) % list.length]?.focus();
+        if (!list.length) break;
+        list[i <= 0 ? list.length - 1 : i - 1]?.focus();
         break;
       case 'Home':
+        if (!list.length) break;
         list[0]?.focus();
         break;
       case 'End':
+        if (!list.length) break;
         list[list.length - 1]?.focus();
         break;
       case 'Tab':

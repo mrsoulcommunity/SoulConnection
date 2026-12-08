@@ -194,14 +194,21 @@ async function startTestTunnel(profile, { xrayBin, xrayAssetDir, workRoot, signa
 
   const xp = new XrayProcess(xrayBin, workDir, xrayAssetDir);
   const bootStart = Date.now();
-  const cleanup = async () => {
-    try { await xp.stop(); } catch { /* ignore */ }
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  let cleanPromise = null;
+  const cleanup = () => {
+    if (!cleanPromise) {
+      cleanPromise = (async () => {
+        try { await xp.stop(); } catch { /* ignore */ }
+        try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      })();
+    }
+    return cleanPromise;
   };
   const onAbort = () => { cleanup(); };
   if (signal) signal.addEventListener('abort', onAbort);
   try {
     await xp.start(config);
+    throwIfAborted(signal);
   } catch (err) {
     if (signal) signal.removeEventListener('abort', onAbort);
     await cleanup();
@@ -301,12 +308,24 @@ async function realPing(profile, { xrayBin, xrayAssetDir, workRoot, signal, emit
 // CONNECT through the local HTTP proxy, then wrap the tunnel in TLS.
 function openTlsViaProxy(httpPort, host, port, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) {
+      return reject(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
+    }
     let settled = false;
-    const fail = (err) => { if (!settled) { settled = true; socket.destroy(); reject(err); } };
     const socket = net.connect(httpPort, '127.0.0.1');
+    let timer = null;
+    const fail = (err) => {
+      if (!settled) {
+        settled = true;
+        if (timer) clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+        socket.destroy();
+        reject(err);
+      }
+    };
     const onAbort = () => fail(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
     if (signal) signal.addEventListener('abort', onAbort);
-    const timer = setTimeout(() => fail(new Error('CONNECT timeout')), timeoutMs);
+    timer = setTimeout(() => fail(new Error('CONNECT timeout')), timeoutMs);
 
     socket.once('error', fail);
     socket.once('connect', () => {
@@ -368,8 +387,9 @@ async function measureDownload(httpPort, { durationMs, signal, emit }) {
     };
     const fail = (err) => {
       if (settled) return;
-      // A tear-down mid-stream still yields a valid measurement if we got data.
-      if (total > 0 && start) return finish();
+      // A tear-down mid-stream still yields a valid measurement if we got data,
+      // unless the caller explicitly aborted the test.
+      if (err?.name !== 'AbortError' && total > 0 && start) return finish();
       settled = true;
       clearInterval(ticker);
       if (signal) signal.removeEventListener('abort', onAbort);
@@ -377,7 +397,10 @@ async function measureDownload(httpPort, { durationMs, signal, emit }) {
       reject(err);
     };
     const onAbort = () => fail(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
-    if (signal) signal.addEventListener('abort', onAbort);
+    if (signal) {
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort);
+    }
 
     const ticker = setInterval(() => {
       if (!start) return;
@@ -431,7 +454,10 @@ async function measureUpload(httpPort, { bytes, signal, emit }) {
     };
     const fail = (err) => { if (!settled) { settled = true; cleanup(); reject(err); } };
     const onAbort = () => fail(Object.assign(new Error('cancelled'), { name: 'AbortError' }));
-    if (signal) signal.addEventListener('abort', onAbort);
+    if (signal) {
+      if (signal.aborted) return onAbort();
+      signal.addEventListener('abort', onAbort);
+    }
 
     const ticker = setInterval(() => {
       const now = Date.now();
@@ -445,11 +471,12 @@ async function measureUpload(httpPort, { bytes, signal, emit }) {
     }, 250);
 
     sock.on('data', () => {
-      // Any response means the server has consumed the body.
+      // Any response means the server has consumed the body; measure end-to-end
+      // time up to server receipt rather than when Node's write buffer queued it.
       if (!settled && writeDoneAt) {
         settled = true;
         cleanup();
-        const seconds = (writeDoneAt - start) / 1000;
+        const seconds = (Date.now() - start) / 1000;
         resolve({ bps: bytes / Math.max(seconds, 0.001), bytes, seconds, samples });
       }
     });
@@ -492,6 +519,7 @@ async function speedTest(profile, { xrayBin, xrayAssetDir, workRoot, signal, emi
 
     emit('phase', { phase: 'download' });
     const down = await measureDownload(tunnel.httpPort, { durationMs: downloadMs, signal, emit });
+    throwIfAborted(signal);
 
     emit('phase', { phase: 'upload' });
     // Size the upload from the observed download speed: ~3s worth, 1–24 MB.

@@ -37,8 +37,8 @@ contextBridge.exposeInMainWorld('soul', {
   shieldState: (profileId) => ipcRenderer.invoke('shield:state', profileId),
   shieldTune: (profileId) => ipcRenderer.invoke('shield:tune', profileId),
   shieldCancel: () => ipcRenderer.invoke('shield:cancel'),
-  shieldClear: () => ipcRenderer.invoke('shield:clear'),
-  shieldSetManualKey: (key) => ipcRenderer.invoke('shield:setManualKey', key),
+  shieldClear: (profileId) => ipcRenderer.invoke('shield:clear', profileId),
+  shieldSetManualKey: (key, profileId) => ipcRenderer.invoke('shield:setManualKey', { key, profileId }),
   onShieldProgress: (cb) => {
     const h = (_e, p) => cb(p);
     ipcRenderer.on('shield-progress', h);

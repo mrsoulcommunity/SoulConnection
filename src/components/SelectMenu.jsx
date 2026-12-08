@@ -127,23 +127,28 @@ export default function SelectMenu({
         break;
       case 'ArrowDown':
         e.preventDefault();
+        e.stopPropagation();
         setActiveIndex((i) => (i + 1) % normalized.length);
         break;
       case 'ArrowUp':
         e.preventDefault();
+        e.stopPropagation();
         setActiveIndex((i) => (i - 1 + normalized.length) % normalized.length);
         break;
       case 'Home':
         e.preventDefault();
+        e.stopPropagation();
         setActiveIndex(0);
         break;
       case 'End':
         e.preventDefault();
+        e.stopPropagation();
         setActiveIndex(normalized.length - 1);
         break;
       case 'Enter':
       case ' ':
         e.preventDefault();
+        e.stopPropagation();
         commit(activeIndex);
         break;
       default:

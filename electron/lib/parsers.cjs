@@ -15,6 +15,26 @@ function newId() {
   return crypto.randomBytes(8).toString('hex');
 }
 
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return String(s).replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => {
+      try { return decodeURIComponent(m); } catch { return m; }
+    });
+  }
+}
+
+function validPort(raw, fallback = 443) {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : fallback;
+}
+
+function formatHost(addr) {
+  const s = String(addr || '');
+  return s.includes(':') && !s.startsWith('[') ? `[${s}]` : s;
+}
+
 function safeUrl(link) {
   try { return new URL(link); } catch { return null; }
 }
@@ -58,9 +78,9 @@ function parseVmess(link) {
   }
   if (!obj || !obj.add || !obj.id) return null;
   const p = baseProfile('vmess', link);
-  p.name = obj.ps || `${obj.add}:${obj.port}`;
+  p.port = validPort(obj.port, 443);
+  p.name = obj.ps || `${obj.add}:${p.port}`;
   p.address = String(obj.add);
-  p.port = Number(obj.port) || 443;
   p.uuid = String(obj.id);
   p.alterId = Number(obj.aid) || 0;
   p.scy = obj.scy || 'auto';
@@ -68,6 +88,10 @@ function parseVmess(link) {
   p.headerType = obj.type || 'none';
   p.host = obj.host || '';
   p.path = obj.path || '';
+  if (p.network === 'grpc') {
+    p.serviceName = obj.path || '';
+    p.mode = obj.type && obj.type !== 'none' ? obj.type : '';
+  }
   p.security = obj.tls === 'tls' ? 'tls' : 'none';
   p.sni = obj.sni || '';
   p.alpn = obj.alpn || '';
@@ -96,10 +120,10 @@ function parseVless(link) {
   const u = safeUrl(link);
   if (!u || !u.username || !u.hostname) return null;
   const p = baseProfile('vless', link);
-  p.uuid = decodeURIComponent(u.username);
+  p.uuid = safeDecode(u.username);
   p.address = u.hostname.replace(/^\[|\]$/g, '');
-  p.port = Number(u.port) || 443;
-  p.name = decodeURIComponent(u.hash.slice(1)) || `${p.address}:${p.port}`;
+  p.port = validPort(u.port, 443);
+  p.name = safeDecode(u.hash.slice(1)) || `${p.address}:${p.port}`;
   fillFromQuery(p, u);
   p.flow = q(u, 'flow') || '';
   p.encryption = q(u, 'encryption') || 'none';
@@ -110,10 +134,12 @@ function parseTrojan(link) {
   const u = safeUrl(link);
   if (!u || !u.username || !u.hostname) return null;
   const p = baseProfile('trojan', link);
-  p.password = decodeURIComponent(u.username);
+  p.password = u.password
+    ? `${safeDecode(u.username)}:${safeDecode(u.password)}`
+    : safeDecode(u.username);
   p.address = u.hostname.replace(/^\[|\]$/g, '');
-  p.port = Number(u.port) || 443;
-  p.name = decodeURIComponent(u.hash.slice(1)) || `${p.address}:${p.port}`;
+  p.port = validPort(u.port, 443);
+  p.name = safeDecode(u.hash.slice(1)) || `${p.address}:${p.port}`;
   p.security = 'tls';
   fillFromQuery(p, u);
   if (!q(u, 'security')) p.security = 'tls';
@@ -125,7 +151,7 @@ function parseSS(link) {
   let name = '';
   const hashIdx = rest.indexOf('#');
   if (hashIdx >= 0) {
-    name = decodeURIComponent(rest.slice(hashIdx + 1));
+    name = safeDecode(rest.slice(hashIdx + 1));
     rest = rest.slice(0, hashIdx);
   }
   const queryIdx = rest.indexOf('?');
@@ -134,15 +160,20 @@ function parseSS(link) {
   let method, password, address, port;
   const atIdx = rest.lastIndexOf('@');
   if (atIdx >= 0) {
-    // SIP002: ss://base64url(method:password)@host:port
-    let userinfo = rest.slice(0, atIdx);
-    const hostpart = rest.slice(atIdx + 1);
+    // SIP002: ss://base64url(method:password)@host:port (with optional trailing /)
+    const userinfo = rest.slice(0, atIdx);
+    const hostpart = rest.slice(atIdx + 1).replace(/\/+$/, '');
     let decoded;
-    try {
-      decoded = b64decode(userinfo);
-      if (!decoded.includes(':')) decoded = decodeURIComponent(userinfo);
-    } catch {
-      decoded = decodeURIComponent(userinfo);
+    // Plain unencoded userinfo contains ':' or percent-encoded '%'; base64url never does.
+    if (userinfo.includes(':') || userinfo.includes('%')) {
+      decoded = safeDecode(userinfo);
+    } else {
+      try {
+        decoded = b64decode(userinfo);
+        if (!decoded.includes(':')) decoded = safeDecode(userinfo);
+      } catch {
+        decoded = safeDecode(userinfo);
+      }
     }
     const ci = decoded.indexOf(':');
     if (ci < 0) return null;
@@ -151,17 +182,19 @@ function parseSS(link) {
     const m = hostpart.match(/^\[?([^\]]+?)\]?:(\d+)$/);
     if (!m) return null;
     address = m[1];
-    port = Number(m[2]);
+    port = validPort(m[2], 0);
+    if (!port) return null;
   } else {
     // Legacy: ss://base64(method:password@host:port)
     let decoded;
-    try { decoded = b64decode(rest); } catch { return null; }
+    try { decoded = b64decode(rest.replace(/\/+$/, '')); } catch { return null; }
     const m = decoded.match(/^(.+?):(.+)@(.+?):(\d+)$/);
     if (!m) return null;
     method = m[1];
     password = m[2];
     address = m[3];
-    port = Number(m[4]);
+    port = validPort(m[4], 0);
+    if (!port) return null;
   }
   const p = baseProfile('shadowsocks', link);
   p.method = method;
@@ -175,11 +208,12 @@ function parseSS(link) {
 function parseLink(link) {
   link = String(link || '').trim();
   if (!link) return null;
+  const low = link.toLowerCase();
   try {
-    if (link.startsWith('vmess://')) return parseVmess(link);
-    if (link.startsWith('vless://')) return parseVless(link);
-    if (link.startsWith('trojan://')) return parseTrojan(link);
-    if (link.startsWith('ss://')) return parseSS(link);
+    if (low.startsWith('vmess://')) return parseVmess(link);
+    if (low.startsWith('vless://')) return parseVless(link);
+    if (low.startsWith('trojan://')) return parseTrojan(link);
+    if (low.startsWith('ss://')) return parseSS(link);
   } catch {
     return null;
   }
@@ -322,6 +356,7 @@ function streamQueryPairs(p) {
 }
 
 function buildVmessLink(p) {
+  const isGrpc = p.network === 'grpc';
   const obj = {
     v: '2',
     ps: p.name || '',
@@ -331,9 +366,9 @@ function buildVmessLink(p) {
     aid: p.alterId || 0,
     scy: p.scy || 'auto',
     net: p.network || 'tcp',
-    type: p.headerType || 'none',
+    type: isGrpc ? (p.mode || 'gun') : (p.headerType || 'none'),
     host: p.host || '',
-    path: p.path || '',
+    path: isGrpc ? (p.serviceName || p.path || '') : (p.path || ''),
     tls: p.security === 'tls' ? 'tls' : '',
     sni: p.sni || '',
     alpn: p.alpn || '',
@@ -348,7 +383,7 @@ function buildVlessLink(p) {
   pairs.push(['flow', p.flow || undefined]);
   pairs.push(['encryption', p.encryption && p.encryption !== 'none' ? p.encryption : undefined]);
   const name = encodeURIComponent(p.name || '');
-  return `vless://${encodeURIComponent(p.uuid)}@${p.address}:${p.port}${qs(pairs)}#${name}`;
+  return `vless://${encodeURIComponent(p.uuid)}@${formatHost(p.address)}:${p.port}${qs(pairs)}#${name}`;
 }
 
 function buildTrojanLink(p) {
@@ -358,13 +393,13 @@ function buildTrojanLink(p) {
   // deliberately-chosen 'none'/'reality' isn't silently overwritten on reparse.
   pairs.push(['security', p.security || 'tls']);
   const name = encodeURIComponent(p.name || '');
-  return `trojan://${encodeURIComponent(p.password)}@${p.address}:${p.port}${qs(pairs)}#${name}`;
+  return `trojan://${encodeURIComponent(p.password)}@${formatHost(p.address)}:${p.port}${qs(pairs)}#${name}`;
 }
 
 function buildSsLink(p) {
   const userinfo = b64UrlEncode(`${p.method}:${p.password}`);
   const name = encodeURIComponent(p.name || '');
-  return `ss://${userinfo}@${p.address}:${p.port}#${name}`;
+  return `ss://${userinfo}@${formatHost(p.address)}:${p.port}#${name}`;
 }
 
 function b64UrlEncode(s) {

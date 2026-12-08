@@ -16,7 +16,8 @@
 //                   to proxy, that one goes to direct" and nothing else may
 //                   second-guess it.
 
-const { isLocalTarget } = require('./rules.cjs');
+const net = require('net');
+const { specificity } = require('./rules.cjs');
 
 // Inbound tags the dispatcher forwards into. Named (not derived from ports) so
 // the routing rules stay stable no matter which ports we end up binding.
@@ -38,58 +39,66 @@ const LOCAL_DOMAIN_RULES = [
   'domain:home.arpa',
 ];
 
-// xray picks the FIRST matching rule, so emitting exact matches ahead of
-// wildcards is what preserves the specificity order rules.cjs defines. Within
-// a kind, the longer (deeper) domain goes first for the same reason.
-function domainRuleTokens(rules, route) {
-  const exact = [];
-  const suffix = [];
-  for (const r of rules) {
-    if (!r || !r.enabled || r.route !== route) continue;
-    if (r.domainKind === 'exact') exact.push(r.domainValue);
-    else if (r.domainKind === 'suffix') suffix.push(r.domainValue);
+function isIpOrCidr(value) {
+  const s = String(value || '');
+  if (net.isIP(s) !== 0) return true;
+  const slash = s.indexOf('/');
+  if (slash <= 0) return false;
+  const ip = s.slice(0, slash);
+  const prefix = s.slice(slash + 1);
+  if (!/^\d{1,3}$/.test(prefix)) return false;
+  const n = Number(prefix);
+  if (net.isIPv4(ip)) return n >= 0 && n <= 32;
+  if (net.isIPv6(ip)) return n >= 0 && n <= 128;
+  return false;
+}
+
+// Emits a list of { kind, value, route } items as xray field rules, coalescing
+// consecutive entries with the same route into one rule while preserving order
+// across route boundaries (which is how xray matches rules.cjs's specificity).
+function emitTier(items) {
+  const out = [];
+  for (const item of items) {
+    const isIp = item.kind === 'exact' && isIpOrCidr(item.value);
+    const key = isIp ? 'ip' : 'domain';
+    const token = isIp
+      ? item.value
+      : (item.kind === 'exact' ? `full:${item.value}` : `domain:${item.value}`);
+    const prev = out[out.length - 1];
+    if (prev && prev.outboundTag === item.route) {
+      if (!prev[key]) prev[key] = [];
+      if (!prev[key].includes(token)) prev[key].push(token);
+    } else {
+      out.push({ type: 'field', [key]: [token], outboundTag: item.route });
+    }
   }
-  const byDepth = (a, b) => b.split('.').length - a.split('.').length || b.length - a.length;
+  return out;
+}
+
+// Domain/IP tiers ordered to match rules.cjs's specificity:
+//   1. exact rules (score >= 61, beating LAN_SPECIFICITY = 50, including any
+//      explicit local override such as nas.local -> proxy or 192.168.1.50 -> proxy)
+//   2. built-in LAN rules (score 50)
+//   3. wildcard suffix rules (score 41..49, deeper subdomains before shallower)
+function compileSmartTiers(rules) {
+  const active = (Array.isArray(rules) ? rules : [])
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => r && r.enabled && (r.domainKind === 'exact' || r.domainKind === 'suffix') && r.domainValue);
+
+  const exactItems = active
+    .filter(({ r }) => r.domainKind === 'exact')
+    .sort((a, b) => specificity(b.r) - specificity(a.r) || a.i - b.i)
+    .map(({ r }) => ({ kind: 'exact', value: r.domainValue, route: r.route }));
+
+  const suffixItems = active
+    .filter(({ r }) => r.domainKind === 'suffix')
+    .sort((a, b) => specificity(b.r) - specificity(a.r) || a.i - b.i)
+    .map(({ r }) => ({ kind: 'suffix', value: r.domainValue, route: r.route }));
+
   return {
-    exact: [...new Set(exact)].sort(byDepth).map((d) => `full:${d}`),
-    suffix: [...new Set(suffix)].sort(byDepth).map((d) => `domain:${d}`),
+    exact: emitTier(exactItems),
+    suffix: emitTier(suffixItems),
   };
-}
-
-// Domain-only rules, in specificity order:
-//   exact direct / exact proxy / wildcard direct / wildcard proxy
-// Each tier is emitted as a single xray rule -- one rule with N domains is
-// matched by the same trie as N rules with one domain each, and keeps the
-// generated config readable.
-function domainRules(rules) {
-  const direct = domainRuleTokens(rules, 'direct');
-  const proxy = domainRuleTokens(rules, 'proxy');
-  const out = [];
-  const push = (domain, outboundTag) => {
-    if (domain.length) out.push({ type: 'field', domain, outboundTag });
-  };
-  push(direct.exact, 'direct');
-  push(proxy.exact, 'proxy');
-  push(direct.suffix, 'direct');
-  push(proxy.suffix, 'proxy');
-  return out;
-}
-
-// An exact rule for a LAN name/IP has to be able to say "yes, tunnel this
-// one" -- so any rule whose destination is itself local jumps ahead of the
-// blanket LAN-direct rule instead of being shadowed by it.
-function localOverrideRules(rules) {
-  const out = [];
-  for (const r of rules) {
-    if (!r || !r.enabled || r.route !== 'proxy') continue;
-    if (r.domainKind === 'any' || !isLocalTarget(r.domainValue)) continue;
-    out.push({
-      type: 'field',
-      domain: [r.domainKind === 'exact' ? `full:${r.domainValue}` : `domain:${r.domainValue}`],
-      outboundTag: 'proxy',
-    });
-  }
-  return out;
 }
 
 function lanRules() {
@@ -120,9 +129,10 @@ function compileRoutingRules({ mode = 'proxy', rules = [], lanDirect = true, dis
   }
 
   const out = [];
-  if (mode === 'smart') out.push(...localOverrideRules(rules));
+  const tiers = mode === 'smart' ? compileSmartTiers(rules) : null;
+  if (tiers) out.push(...tiers.exact);
   if (lanDirect) out.push(...lanRules());
-  if (mode === 'smart') out.push(...domainRules(rules));
+  if (tiers) out.push(...tiers.suffix);
   // 'proxy' needs no trailing rule: the proxy outbound is first in the list and
   // xray falls through to it. 'direct' has to say so explicitly.
   if (mode === 'direct') out.push({ type: 'field', network: 'tcp,udp', outboundTag: 'direct' });

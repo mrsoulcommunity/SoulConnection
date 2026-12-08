@@ -188,6 +188,8 @@ async function clear({ restore = null } = {}) {
     await reg(['add', REG_KEY, '/v', 'ProxyServer', '/t', 'REG_SZ', '/d', restore.server, '/f']);
     if (restore.bypass) {
       await reg(['add', REG_KEY, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d', restore.bypass, '/f']);
+    } else {
+      await regQuiet(['delete', REG_KEY, '/v', 'ProxyOverride', '/f']);
     }
   } else {
     await regQuiet(['delete', REG_KEY, '/v', 'ProxyServer', '/f']);
@@ -201,7 +203,7 @@ async function clear({ restore = null } = {}) {
   notifyWinInet();
 
   const after = await read();
-  if (!restore && after.enabled) {
+  if ((!restore || !restore.enabled) && after.enabled) {
     throw new Error('ویندوز پروکسی سیستم را خاموش نکرد');
   }
   return after;

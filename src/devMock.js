@@ -114,9 +114,15 @@ const DEFAULT_SETTINGS = {
   restorePreviousSession: false,
   minimizeToTray: true,
   autoReconnect: true,
+  reconnectAttempts: 5,
+  reconnectDelayMs: 2000,
   killSwitchEnabled: false,
   subAutoUpdateInterval: 0,
   reduceMotion: false,
+  notifications: true,
+  notifyConnection: true,
+  notifyFailover: true,
+  notifyUpdates: true,
   autoUpdateMode: 'auto',
   shieldMode: 'auto',
   xrayLogLevel: 'warning',
@@ -129,6 +135,7 @@ const DEFAULT_SETTINGS = {
   httpUsername: '',
   httpPassword: '',
   customBypass: '',
+  tunDns: '1.1.1.1, 8.8.8.8',
   routingMode: 'smart',
   lanDirect: true,
   sessionHistoryEnabled: true,
@@ -735,6 +742,12 @@ export function installDevMock() {
       emitState();
     },
     setMode: async (mode) => { state = { ...state, connectionMode: mode }; },
+    status: async () => ({
+      connectionState: state.connectionState,
+      activeProfileId: state.activeProfileId,
+      killSwitchBlocking: state.killSwitchBlocking,
+    }),
+    pingCancel: async () => 0,
     // Same shape the real ping:test answers with: a median over real samples,
     // plus the spread the tooltip reports. 'tunnel' when the profile is the one
     // currently connected, exactly as main decides it.
@@ -850,6 +863,7 @@ export function installDevMock() {
       subscriptions[i] = { ...subscriptions[i], ...clean };
       return [...subscriptions];
     },
+    getSettings: async () => ({ ...settings }),
     updateSettings: async (patch) => {
       settings = { ...settings, ...patch };
       // Mirrors main.cjs: turning the log off clears what is already stored.
@@ -865,6 +879,14 @@ export function installDevMock() {
       }
       return { ...settings };
     },
+    resetAllSettings: async () => {
+      if (state.connectionState !== 'disconnected') throw new Error('اول باید قطع اتصال کنی');
+      killSwitchArmed = false;
+      settings = { ...DEFAULT_SETTINGS };
+      state = { ...state, killSwitchBlocking: false };
+      emitState();
+      return { ...settings };
+    },
     exportBackup: async () => ({ canceled: true }),
     importBackup: async () => ({ canceled: true }),
     saveImage: async () => ({ canceled: true }),
@@ -876,8 +898,14 @@ export function installDevMock() {
     // short-circuit, so the panel's two very different outcomes -- a fast
     // all-clear and a full six-candidate sweep on a blocked network -- can both
     // be looked at. `window.soul.mockShieldBlocked(true)` picks which.
-    shieldState: async () => ({ ...shieldState }),
-    shieldTune: async () => {
+    shieldState: async (profileId) => {
+      const target = profiles.find((p) => p.id === (profileId || state.activeProfileId));
+      const applicable = !!target && target.protocol !== 'shadowsocks';
+      return { ...shieldState, applicable };
+    },
+    shieldTune: async (profileId) => {
+      const target = profiles.find((p) => p.id === (profileId || state.activeProfileId));
+      if (!target) throw new Error('اول یک سرور انتخاب کن');
       const keys = ['off', 'tlshello-fine', 'tlshello-wide', 'stream', 'noise', 'combo'];
       shieldCancelled = false;
       const results = [];
@@ -914,8 +942,18 @@ export function installDevMock() {
       return { ...shieldState };
     },
     shieldCancel: async () => { shieldCancelled = true; emitShield({ running: false, phase: 'done' }); return true; },
-    shieldClear: async () => { shieldState = { ...shieldState, choice: null, activeKey: 'off' }; return { ...shieldState }; },
-    shieldSetManualKey: async (key) => { shieldState = { ...shieldState, manualKey: key }; return { ...shieldState }; },
+    shieldClear: async (profileId) => {
+      const target = profiles.find((p) => p.id === (profileId || state.activeProfileId));
+      const applicable = !!target && target.protocol !== 'shadowsocks';
+      shieldState = { ...shieldState, choice: null, activeKey: 'off' };
+      return { ...shieldState, applicable };
+    },
+    shieldSetManualKey: async (key, profileId) => {
+      const target = profiles.find((p) => p.id === (profileId || state.activeProfileId));
+      const applicable = !!target && target.protocol !== 'shadowsocks';
+      shieldState = { ...shieldState, manualKey: key };
+      return { ...shieldState, applicable };
+    },
     mockShieldBlocked: (v) => { shieldBlocked = !!v; return shieldBlocked; },
 
     updaterState: async () => ({ ...updateState }),
@@ -1157,6 +1195,7 @@ export function installDevMock() {
         emitState();
         startTelemetry();
         startTunnel();
+        startHealth();
         emitSoul({ phase: 'done', server: winner.name, avg: 148, jitter: 12, loss: 0, tested: 4, alive: 27, total: SOUL_COUNT });
         return { connectionState: state.connectionState };
       } catch (err) {

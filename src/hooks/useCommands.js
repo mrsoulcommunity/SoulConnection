@@ -41,7 +41,7 @@ export default function useCommands({
 
     // ---- اتصال ----
     const G_CONNECT = 'اتصال';
-    add({
+    add(connectionState !== 'disconnecting' && {
       id: 'connection.toggle',
       group: G_CONNECT,
       icon: 'power',
@@ -59,17 +59,14 @@ export default function useCommands({
       keywords: 'reconnect restart tunnel راه‌اندازی دوباره',
       run: connection.handleReconnect,
     });
-    add(profiles.length > 0 && {
+    add(profiles.length > 0 && connectionState !== 'disconnecting' && {
       id: 'connection.best',
       group: G_CONNECT,
       icon: 'target',
       title: 'اتصال به بهترین سرور',
       hint: `سنجش و انتخاب از میان ${profiles.length} کانفیگ`,
       keywords: 'best auto select fastest بهترین سریع‌ترین خودکار',
-      run: async () => {
-        const r = await window.soul.connectBest();
-        if (r && r.profile) set.setActiveProfileId(r.profile.id);
-      },
+      run: connection.handleConnectBest,
     });
     add({
       id: 'connection.soul',

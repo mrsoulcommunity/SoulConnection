@@ -18,7 +18,7 @@ function streamSettings(p) {
       s.tlsSettings = {
         serverName: p.sni || p.address,
         allowInsecure: !!p.allowInsecure,
-        alpn: p.alpn ? p.alpn.split(',').filter(Boolean) : undefined,
+        alpn: p.alpn ? p.alpn.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
         fingerprint: p.fingerprint || undefined,
       };
     } else {
@@ -317,6 +317,13 @@ function assemble(profile, opts, inbounds) {
       // Hijack DNS before anything else can claim it.
       { type: 'field', inboundTag: ['tun-in'], port: 53, outboundTag: 'dns-out' },
     ];
+    // Keep xray's own bootstrap UDP:53 query to the plain resolver outside the
+    // tunnel, otherwise it falls through to the proxy outbound before the server
+    // hostname is even resolved. Placed after the tun-in hijack so app queries
+    // still go to dns-out.
+    if (profile && profile.address && !isIpLiteral(profile.address)) {
+      front.push({ type: 'field', ip: [resolvers[0]], port: 53, network: 'udp', outboundTag: 'direct' });
+    }
     // Keep xray's own connection to the server outside the tunnel it is
     // building. tunNetwork.cjs pins the same address with a host route; this is
     // the matching half inside xray, and covers the case where the pin-route

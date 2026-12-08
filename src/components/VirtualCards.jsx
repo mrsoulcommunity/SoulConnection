@@ -159,9 +159,16 @@ export default function VirtualCards({
     const onResize = () => { measure(); recompute(); };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(onResize);
+      ro.observe(scroller);
+      if (wrapperRef.current) ro.observe(wrapperRef.current);
+    }
     return () => {
       scroller.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
+      if (ro) ro.disconnect();
     };
   }, [measure, recompute, scrollRef]);
 

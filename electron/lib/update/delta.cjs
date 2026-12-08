@@ -159,9 +159,14 @@ async function fetchRange(url, start, end, fdOut, { isCancelled, onRequest, onBy
         return;
       }
       received += chunk.length;
-      let written = 0;
-      while (written < chunk.length) {
-        written += fs.writeSync(fdOut, chunk, written, chunk.length - written);
+      try {
+        let written = 0;
+        while (written < chunk.length) {
+          written += fs.writeSync(fdOut, chunk, written, chunk.length - written);
+        }
+      } catch (err) {
+        res.destroy();
+        return reject(err);
       }
       if (onBytes) onBytes(chunk.length);
     });

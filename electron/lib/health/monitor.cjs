@@ -69,6 +69,7 @@ class HealthMonitor extends EventEmitter {
     // stopBackup() for what happens when they are not.
     this.tcpKickoff = null;
     this.tunnelKickoff = null;
+    this.tcpInFlight = false;
     this.backupInFlight = false;
     this.backupAbort = null;
     this.getCandidates = () => [];
@@ -162,6 +163,7 @@ class HealthMonitor extends EventEmitter {
     if (this.tcpKickoff) { clearTimeout(this.tcpKickoff); this.tcpKickoff = null; }
     if (this.tunnelKickoff) { clearTimeout(this.tunnelKickoff); this.tunnelKickoff = null; }
     if (this.backupAbort) { this.backupAbort.abort(); this.backupAbort = null; }
+    this.tcpInFlight = false;
     this.backupInFlight = false;
   }
 
@@ -175,24 +177,33 @@ class HealthMonitor extends EventEmitter {
     // No live run to belong to. Without this a sweep reached by any path other
     // than the live timers -- a stale kick-off, a late retry -- would run with
     // `signal === undefined` and no way to stop it.
-    if (!this.backupAbort) return;
+    if (!this.backupAbort || this.tcpInFlight) return;
     const candidates = this.getCandidates();
     if (!candidates.length) return;
-    const signal = this.backupAbort.signal;
-    await mapPool(candidates, BACKUP_TCP_CONCURRENCY, async (p) => {
-      if (signal?.aborted) return;
-      try {
-        const r = await this.probeTcp(p, { count: TCP_PROBE_SAMPLES, timeoutMs: TCP_PROBE_TIMEOUT_MS, signal });
-        this._entry(p.id).tcp = { avg: r.avg, loss: r.loss ?? 0, at: Date.now() };
-      } catch {
-        this._entry(p.id).tcp = { avg: null, loss: 100, at: Date.now() };
-      }
-    });
-    // Prune servers that are no longer candidates so the map can't grow with
-    // every subscription refresh.
-    const live = new Set(candidates.map((p) => p.id));
-    for (const id of this.results.keys()) if (!live.has(id)) this.results.delete(id);
-    this.emit('backup', this.backupSnapshot());
+    const abort = this.backupAbort;
+    const signal = abort.signal;
+    this.tcpInFlight = true;
+    try {
+      await mapPool(candidates, BACKUP_TCP_CONCURRENCY, async (p) => {
+        if (signal.aborted) return;
+        try {
+          const r = await this.probeTcp(p, { count: TCP_PROBE_SAMPLES, timeoutMs: TCP_PROBE_TIMEOUT_MS, signal });
+          if (signal.aborted) return;
+          this._entry(p.id).tcp = { avg: r.avg, loss: r.loss ?? 0, at: Date.now() };
+        } catch {
+          if (signal.aborted) return;
+          this._entry(p.id).tcp = { avg: null, loss: 100, at: Date.now() };
+        }
+      });
+      if (signal.aborted) return;
+      // Prune servers that are no longer candidates so the map can't grow with
+      // every subscription refresh.
+      const live = new Set(candidates.map((p) => p.id));
+      for (const id of this.results.keys()) if (!live.has(id)) this.results.delete(id);
+      this.emit('backup', this.backupSnapshot());
+    } finally {
+      if (this.backupAbort === abort) this.tcpInFlight = false;
+    }
   }
 
   // The expensive half: a real tunnel, on a handful of servers, rarely. Serial
@@ -203,8 +214,9 @@ class HealthMonitor extends EventEmitter {
     if (!this.backupAbort) return; // see _sweepTcp
     const candidates = this.getCandidates();
     if (!candidates.length) return;
+    const abort = this.backupAbort;
+    const signal = abort.signal;
     this.backupInFlight = true;
-    const signal = this.backupAbort.signal;
     try {
       const ranked = candidates
         .map((p) => ({ p, s: this._tcpScore(p.id) }))
@@ -212,21 +224,24 @@ class HealthMonitor extends EventEmitter {
         .sort((a, b) => b.s - a.s)
         .slice(0, this.tunnelTopN);
       for (const { p } of ranked) {
-        if (signal?.aborted) return;
+        if (signal.aborted) return;
         try {
           const r = await this.probeTunnel(p, { signal });
+          if (signal.aborted) return;
           this._entry(p.id).tunnel = {
             avg: r.avg, jitter: r.jitter ?? 0, loss: r.loss ?? 0, bootMs: r.bootMs ?? null, at: Date.now(),
           };
         } catch {
+          if (signal.aborted) return;
           // Reachable over TCP but the tunnel didn't come up: that is exactly
           // the failure this sweep exists to discover before a failover picks it.
           this._entry(p.id).tunnel = { avg: null, jitter: null, loss: 100, bootMs: null, at: Date.now() };
         }
+        if (signal.aborted) return;
         this.emit('backup', this.backupSnapshot());
       }
     } finally {
-      this.backupInFlight = false;
+      if (this.backupAbort === abort) this.backupInFlight = false;
     }
   }
 

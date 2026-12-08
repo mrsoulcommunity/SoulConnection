@@ -35,9 +35,11 @@ function UpdateCard({ update, onDownload, onInstall, onCancelDownload, onCancelA
   const seconds = countdownSeconds(update, now);
   const armed = seconds !== null;
 
-  // Only ticks while a countdown is on screen.
+  // Only ticks while a countdown is on screen. Seed `now` right away when an
+  // offer arms so the first render does not use the mount timestamp.
   useEffect(() => {
     if (!update?.autoInstallAt) return undefined;
+    setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, [update?.autoInstallAt]);
@@ -105,7 +107,7 @@ function UpdateCard({ update, onDownload, onInstall, onCancelDownload, onCancelA
               transform: `scaleX(${verifying
                 ? 1
                 : armed
-                  ? seconds / ((update.autoInstallDelayMs || 15000) / 1000)
+                  ? Math.max(0, Math.min(1, seconds / ((update.autoInstallDelayMs || 15000) / 1000)))
                   : pct / 100})`,
             }}
           />

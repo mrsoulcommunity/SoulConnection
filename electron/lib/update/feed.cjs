@@ -163,9 +163,14 @@ function buildManifest(yml) {
   const size = Number((file && file.size) || 0) || null;
   const sha512 = (file && file.sha512) || yml.sha512 || null;
 
+  let decodedName = assetName;
+  try {
+    decodedName = decodeURIComponent(assetName);
+  } catch { /* keep literal name if not valid percent-encoding */ }
+
   return {
     version,
-    assetName: decodeURIComponent(assetName),
+    assetName: decodedName,
     // `assetName` is already percent-encoded in the manifest, so it is used
     // verbatim in the URL.
     url: `${releaseBase()}/${assetName}`,

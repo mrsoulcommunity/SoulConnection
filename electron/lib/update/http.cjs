@@ -35,8 +35,16 @@ function openStream(url, { headers = {}, timeoutMs = 20000, redirectsLeft = 6, o
 
         if ([301, 302, 303, 307, 308].includes(status) && res.headers.location && redirectsLeft > 0) {
           res.resume(); // drain, or the socket is never released back to the pool
-          const next = new URL(res.headers.location, target).toString();
-          openStream(next, { headers, timeoutMs, redirectsLeft: redirectsLeft - 1, onRequest })
+          let next;
+          try {
+            next = new URL(res.headers.location, target);
+          } catch {
+            return reject(new Error('نشانی تغییرمسیر به‌روزرسانی نامعتبر است'));
+          }
+          if (next.protocol !== 'https:' && next.protocol !== 'http:') {
+            return reject(new Error('فقط نشانی http/https پشتیبانی می‌شود'));
+          }
+          openStream(next.toString(), { headers, timeoutMs, redirectsLeft: redirectsLeft - 1, onRequest })
             .then(resolve, reject);
           return;
         }

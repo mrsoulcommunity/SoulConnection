@@ -49,7 +49,7 @@ function normalizeDomain(value) {
 
   // Tolerate a pasted URL or a trailing path/port.
   v = v.replace(/^[a-z0-9+.-]+:\/\//, '').replace(/[/?#].*$/, '');
-  v = v.replace(/^\[([^\]]+)\]$/, '$1'); // [::1]:443
+  v = v.replace(/^\[([^\]]+)\](?::\d+)?$/, '$1'); // [::1] or [::1]:443
   if (!v.startsWith('*.') && /^(.+):\d+$/.test(v) && (v.match(/:/g) || []).length === 1) {
     v = v.replace(/:\d+$/, '');
   }

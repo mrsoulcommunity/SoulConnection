@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { resetTelemetry } from '../telemetryStore.js';
 
 // ---- The renderer's mirror of the main process ----
@@ -57,23 +57,39 @@ export default function useMainState() {
   const [failover, setFailover] = useState(null);
   const [failoverEvent, setFailoverEvent] = useState(null);
 
-  const refresh = useCallback(async () => {
+  const refreshSeqRef = useRef(0);
+  const stateEpochRef = useRef(0);
+  const activeProfileIdRef = useRef(activeProfileId);
+  activeProfileIdRef.current = activeProfileId;
+
+  const refresh = useCallback(async ({ preserveSelection = false } = {}) => {
+    const seq = ++refreshSeqRef.current;
+    const epochAtStart = stateEpochRef.current;
     const data = await window.soul.listProfiles();
+    if (seq !== refreshSeqRef.current) return;
     setProfiles(data.profiles);
     setSubscriptions(data.subscriptions);
-    setActiveProfileId(data.activeProfileId);
+    setSettings(data.settings);
+    setSoulCount(data.soulCount || 0);
+    if (data.routing) setRouting(data.routing);
+    if (data.failover) setFailover(data.failover);
+
+    // If a live state-changed push arrived while listProfiles() was in flight,
+    // keep the newer push state instead of overwriting it with an older snapshot.
+    if (epochAtStart !== stateEpochRef.current) return;
+    if (preserveSelection && data.connectionState === 'disconnected') {
+      setActiveProfileId((cur) => (cur && data.profiles.some((p) => p.id === cur) ? cur : data.activeProfileId));
+    } else {
+      setActiveProfileId(data.activeProfileId);
+    }
     setConnectionMode(data.connectionMode);
     setConnectionState(data.connectionState);
     setConnectedAt(data.connectedAt);
-    setSettings(data.settings);
     if (data.systemProxy) setSystemProxy(data.systemProxy);
     setKillSwitchBlocking(!!data.killSwitchBlocking);
     setSoulMode(!!data.soulModeEnabled);
-    setSoulCount(data.soulCount || 0);
     setActiveSoulProfile(data.activeSoulProfile || null);
-    if (data.routing) setRouting(data.routing);
     if (data.health) setHealth(data.health);
-    if (data.failover) setFailover(data.failover);
   }, []);
 
   // Warm the pool list in the background on first paint so the sidebar can
@@ -103,6 +119,7 @@ export default function useMainState() {
     refresh();
     window.soul.getAppInfo().then(setAppInfo).catch(() => {});
     const offState = window.soul.onStateChanged(({ connectionState, activeProfileId, connectedAt, systemProxy: sp, killSwitchBlocking, soulModeEnabled, activeSoulProfile }) => {
+      stateEpochRef.current += 1;
       setConnectionState(connectionState);
       setActiveProfileId(activeProfileId);
       setConnectedAt(connectedAt);
@@ -120,7 +137,9 @@ export default function useMainState() {
         // that has ended.
         resetTelemetry();
         setHealth(null);
-        refresh(); // picks up the just-persisted lifetime usage total
+        // Lifetime usage totals are persisted when a session finishes, so only
+        // re-read the library once disconnected (not on 'connecting').
+        if (connectionState === 'disconnected') refresh();
       }
     });
     const offSoul = window.soul.onSoulProgress?.((p) => {
@@ -146,19 +165,18 @@ export default function useMainState() {
         window.soul.getHealth?.().then((h) => h && setFailover(h.failover)).catch(() => {});
       }
     });
-    const offProfiles = window.soul.onProfilesChanged(() => refresh());
+    const offProfiles = window.soul.onProfilesChanged(() => refresh({ preserveSelection: true }));
     // Seed from the current state so a window opened mid-download shows the
     // download, then follow the push channel.
     window.soul.updaterState?.().then((s) => { if (s) setUpdaterStatus(s); }).catch(() => {});
     const offUpdater = window.soul.onUpdaterStatus((s) => setUpdaterStatus(s));
 
-    window.soul.shieldState?.().then((s) => { if (s) setShield(s); }).catch(() => {});
     const offShield = window.soul.onShieldProgress?.((p) => {
       setShieldProgress(p);
       // The sweep finishing is also when the stored choice changes, so re-read
       // the settled state rather than trying to derive it from the event.
       if (p.phase === 'done' || !p.running) {
-        window.soul.shieldState?.().then((s) => { if (s) setShield(s); }).catch(() => {});
+        window.soul.shieldState?.(activeProfileIdRef.current).then((s) => { if (s) setShield(s); }).catch(() => {});
       }
     });
     return () => {
@@ -170,6 +188,16 @@ export default function useMainState() {
       if (offFailover) offFailover();
     };
   }, [refresh]);
+
+  // Keep Adaptive Shield aligned with the currently selected/active server so
+  // switching servers updates applicability and stored tuning results at once.
+  useEffect(() => {
+    let cancelled = false;
+    window.soul.shieldState?.(activeProfileId)
+      .then((s) => { if (!cancelled && s) setShield(s); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeProfileId]);
 
   // A completed switch has told its story after a while; a failed one stays
   // until dismissed, because it means the user is probably still offline.

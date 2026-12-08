@@ -36,8 +36,10 @@ function networkFingerprint() {
   const parts = [];
   const ifaces = os.networkInterfaces();
   for (const name of Object.keys(ifaces).sort()) {
+    if (name === 'soulconnection-tun') continue;
     for (const addr of ifaces[name] || []) {
       if (addr.internal || addr.family !== 'IPv4') continue;
+      if (addr.address.startsWith('10.90.90.')) continue;
       const subnet = String(addr.address).split('.').slice(0, 3).join('.');
       parts.push(`${subnet}/${addr.mac || ''}`);
     }
@@ -135,6 +137,8 @@ class ShieldManager extends EventEmitter {
           this.store.set(STORE_KEY, choices);
           this.log(`[shield] ${profile.name || profile.id}: ${best} (${reason})`);
         }
+        this._tuning = null;
+        this._tuningId = null;
         this._emit({ phase: 'done', best, reason, results });
         return { best, results, reason };
       } finally {

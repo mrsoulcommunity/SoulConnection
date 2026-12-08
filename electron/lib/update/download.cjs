@@ -312,7 +312,7 @@ class Download extends EventEmitter {
 
       openStream(this.url, {
         headers,
-        timeoutMs: CONNECT_TIMEOUT_MS,
+        timeoutMs: IDLE_TIMEOUT_MS,
         onRequest: (req) => { this._req = req; },
       }).then(({ res, status }) => {
         if (this.cancelled) {

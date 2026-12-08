@@ -147,7 +147,7 @@ class UpdateManager extends EventEmitter {
 
   // ---- checking ------------------------------------------------------------
 
-  check({ manual = true } = {}) {
+  check({ manual = true, skipAutoDownload = false } = {}) {
     // A manual click while a check is already running should feel like it did
     // something, but must not fire a second request.
     if (this._checkInFlight) return this._checkInFlight;
@@ -203,14 +203,14 @@ class UpdateManager extends EventEmitter {
           if (notes && this.manifest && this.manifest.version === manifest.version) {
             this._patch({ notes });
           }
-        });
+        }).catch(() => {});
 
         if (manual === false && this.notify) {
           this.notify(manifest.version);
         }
 
         const mode = this.mode();
-        if (mode === 'auto' || mode === 'download') {
+        if (!skipAutoDownload && (mode === 'auto' || mode === 'download')) {
           // Fire and forget: the status stream is how the outcome is reported.
           this.download({ install: mode === 'auto' && this._declinedVersion !== manifest.version })
             .catch(() => {});
@@ -235,9 +235,9 @@ class UpdateManager extends EventEmitter {
 
   async download({ install = false } = {}) {
     if (!this.manifest) {
-      // "Download" pressed before anything is known: check first, and let the
-      // policy in check() take it from there.
-      await this.check({ manual: true });
+      // "Download" pressed before anything is known: check first, without
+      // letting check() auto-start a competing download with its own `install` flag.
+      await this.check({ manual: true, skipAutoDownload: true });
       if (!this.manifest) return this.getState();
     }
     if (this._installing) return this.getState();

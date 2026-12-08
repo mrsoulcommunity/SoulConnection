@@ -49,7 +49,7 @@ export default function FinderToolbar({
             <button
               type="button"
               className="sf-clear"
-              onClick={() => onQueryChange('')}
+              onClick={() => { onQueryChange(''); searchRef?.current?.focus(); }}
               title="پاک کردن"
               aria-label="پاک کردن جستجو"
             >
