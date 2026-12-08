@@ -208,6 +208,7 @@ class Download extends EventEmitter {
     if (resumeFrom === 0 && this.delta && this.delta.oldExePath && this.delta.newBlockmapUrl) {
       try {
         const deltaResult = await this._tryDelta();
+        if (this.cancelled) throw Object.assign(new Error('لغو شد'), { cancelled: true });
         if (deltaResult) return deltaResult;
       } catch (err) {
         if (err && err.cancelled) throw err;
@@ -216,6 +217,7 @@ class Download extends EventEmitter {
         unlinkQuietly(this.partPath);
       }
     }
+    if (this.cancelled) throw Object.assign(new Error('لغو شد'), { cancelled: true });
 
     if (resumeFrom > 0) {
       try {
