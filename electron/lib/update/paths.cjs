@@ -26,6 +26,7 @@ const path = require('path');
 const FOLDER_NAME = 'Updates';
 const INSTALLER_PREFIX = 'SoulConnection-Setup-';
 const PART_SUFFIX = '.part';
+const BLOCKMAP_SUFFIX = '.blockmap';
 const STALE_PART_MS = 7 * 24 * 3600 * 1000;
 
 const README = [
@@ -91,16 +92,32 @@ function installerPath(app, version) {
   return path.join(updatesDir(app), installerName(version));
 }
 
+function blockmapPath(app, version) {
+  return `${installerPath(app, version)}${BLOCKMAP_SUFFIX}`;
+}
+
 function isOurArtifact(name) {
-  return name.startsWith(INSTALLER_PREFIX) && (name.endsWith('.exe') || name.endsWith(`.exe${PART_SUFFIX}`));
+  return name.startsWith(INSTALLER_PREFIX) && (
+    name.endsWith('.exe')
+    || name.endsWith(`.exe${PART_SUFFIX}`)
+    || name.endsWith(`.exe${BLOCKMAP_SUFFIX}`)
+  );
 }
 
 // Housekeeping, so the folder never grows without bound: once a version is
-// downloaded, every older installer we put there is redundant. Only files this
-// updater created are ever touched.
-function prune(app, keepVersion) {
+// downloaded, every older installer we put there is redundant -- EXCEPT the
+// currently running version, which we keep as the delta base for the next
+// release so updates only fetch changed blocks instead of 180 MB from scratch.
+function prune(app, keepVersion, alsoKeepVersion = null) {
   const dir = updatesDir(app);
-  const keep = keepVersion ? installerName(keepVersion) : null;
+  const keepSet = new Set();
+  for (const v of [keepVersion, alsoKeepVersion]) {
+    if (!v) continue;
+    const base = installerName(v);
+    keepSet.add(base);
+    keepSet.add(`${base}${PART_SUFFIX}`);
+    keepSet.add(`${base}${BLOCKMAP_SUFFIX}`);
+  }
   let entries;
   try {
     entries = fs.readdirSync(dir);
@@ -110,12 +127,12 @@ function prune(app, keepVersion) {
 
   for (const name of entries) {
     if (!isOurArtifact(name)) continue;
-    if (keep && (name === keep || name === `${keep}${PART_SUFFIX}`)) continue;
+    if (keepSet.has(name)) continue;
     const full = path.join(dir, name);
     try {
       // An abandoned .part is kept for a while: the user may simply have quit
       // mid-download, and resuming beats re-fetching 90 MB.
-      if (name.endsWith(PART_SUFFIX) && !keep) {
+      if (name.endsWith(PART_SUFFIX) && !keepVersion) {
         const age = Date.now() - fs.statSync(full).mtimeMs;
         if (age < STALE_PART_MS) continue;
       }
@@ -133,4 +150,4 @@ function existingInstaller(app, version) {
   return null;
 }
 
-module.exports = { updatesDir, installerName, installerPath, prune, existingInstaller, FOLDER_NAME };
+module.exports = { updatesDir, installerName, installerPath, blockmapPath, prune, existingInstaller, FOLDER_NAME };

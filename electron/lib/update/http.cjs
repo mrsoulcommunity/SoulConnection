@@ -61,9 +61,9 @@ function openStream(url, { headers = {}, timeoutMs = 20000, redirectsLeft = 6, o
   });
 }
 
-// Small-payload helper for manifests. Capped so a wrong URL that happens to
-// serve something enormous can't be read into memory.
-async function getText(url, { timeoutMs = 15000, headers, maxBytes = 512 * 1024 } = {}) {
+// Small-payload helper for manifests and blockmaps. Capped so a wrong URL that
+// happens to serve something enormous can't be read into memory.
+async function getBuffer(url, { timeoutMs = 15000, headers, maxBytes = 4 * 1024 * 1024 } = {}) {
   const { res } = await openStream(url, { timeoutMs, headers });
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -78,8 +78,13 @@ async function getText(url, { timeoutMs = 15000, headers, maxBytes = 512 * 1024 
       chunks.push(c);
     });
     res.on('error', reject);
-    res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    res.on('end', () => resolve(Buffer.concat(chunks)));
   });
+}
+
+async function getText(url, { timeoutMs = 15000, headers, maxBytes = 512 * 1024 } = {}) {
+  const buf = await getBuffer(url, { timeoutMs, headers, maxBytes });
+  return buf.toString('utf8');
 }
 
 async function getJson(url, opts = {}) {
@@ -90,4 +95,4 @@ async function getJson(url, opts = {}) {
   return JSON.parse(text);
 }
 
-module.exports = { openStream, getText, getJson, USER_AGENT };
+module.exports = { openStream, getBuffer, getText, getJson, USER_AGENT };

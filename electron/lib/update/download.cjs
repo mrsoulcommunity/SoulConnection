@@ -2,7 +2,8 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
-const { openStream } = require('./http.cjs');
+const { openStream, getBuffer } = require('./http.cjs');
+const { applyDelta } = require('./delta.cjs');
 
 // ---------------------------------------------------------------------------
 // The download itself: resumable, verified, and honest about its speed.
@@ -90,13 +91,14 @@ async function verifyFile(file, { size, sha512 }) {
 }
 
 class Download extends EventEmitter {
-  constructor({ url, destPath, size = null, sha512 = null }) {
+  constructor({ url, destPath, size = null, sha512 = null, delta = null }) {
     super();
     this.url = url;
     this.destPath = destPath;
     this.partPath = `${destPath}.part`;
     this.expectedSize = size;
     this.sha512 = sha512;
+    this.delta = delta;
 
     this.cancelled = false;
     this.transferred = 0;
@@ -200,6 +202,21 @@ class Download extends EventEmitter {
       unlinkQuietly(this.partPath);
       resumeFrom = 0;
     }
+
+    // Try differential (blockmap) update when we have a previous installer on
+    // disk and no partial full download already in progress.
+    if (resumeFrom === 0 && this.delta && this.delta.oldExePath && this.delta.newBlockmapUrl) {
+      try {
+        const deltaResult = await this._tryDelta();
+        if (deltaResult) return deltaResult;
+      } catch (err) {
+        if (err && err.cancelled) throw err;
+        // Any delta failure (missing old blockmap, server ignoring Range, etc.)
+        // falls through transparently to a normal full download.
+        unlinkQuietly(this.partPath);
+      }
+    }
+
     if (resumeFrom > 0) {
       try {
         await hashFile(this.partPath, hash);
@@ -209,7 +226,77 @@ class Download extends EventEmitter {
       }
     }
 
-    return this._run(hash, resumeFrom);
+    const result = await this._run(hash, resumeFrom);
+    this._saveNewBlockmapQuietly();
+    return result;
+  }
+
+  async _loadBlockmap(filePath, url) {
+    if (filePath && fileSize(filePath) > 0) {
+      return fs.readFileSync(filePath);
+    }
+    if (!url) return null;
+    const buf = await getBuffer(url, { timeoutMs: 15000 });
+    if (filePath) {
+      try { fs.writeFileSync(filePath, buf); } catch { /* non-fatal */ }
+    }
+    return buf;
+  }
+
+  _saveNewBlockmapQuietly() {
+    if (!this.delta?.newBlockmapUrl || !this.delta?.newBlockmapPath) return;
+    if (fileSize(this.delta.newBlockmapPath) > 0) return;
+    getBuffer(this.delta.newBlockmapUrl, { timeoutMs: 15000 })
+      .then((buf) => { try { fs.writeFileSync(this.delta.newBlockmapPath, buf); } catch {} })
+      .catch(() => {});
+  }
+
+  async _tryDelta() {
+    const { oldExePath, oldBlockmapPath, oldBlockmapUrl, newBlockmapUrl, newBlockmapPath } = this.delta;
+    if (!fileSize(oldExePath)) return null;
+
+    const [oldBmBuf, newBmBuf] = await Promise.all([
+      this._loadBlockmap(oldBlockmapPath, oldBlockmapUrl),
+      this._loadBlockmap(newBlockmapPath, newBlockmapUrl),
+    ]);
+    if (!oldBmBuf || !newBmBuf || this.cancelled) return null;
+
+    this.meter = new SpeedMeter();
+    this._startTimer();
+    try {
+      const res = await applyDelta({
+        oldExePath,
+        oldBlockmapBuf: oldBmBuf,
+        newBlockmapBuf: newBmBuf,
+        newUrl: this.url,
+        partPath: this.partPath,
+        destPath: this.destPath,
+        expectedSize: this.expectedSize,
+        sha512: this.sha512,
+        isCancelled: () => this.cancelled,
+        onRequest: (req) => { this._req = req; },
+        onProgress: (transferred, total) => {
+          this.transferred = transferred;
+          this.total = total;
+          this._idleAt = Date.now();
+        },
+        onVerifying: () => this.emit('verifying'),
+      });
+      if (res.fallback) return null;
+      this.transferred = this.total || this.expectedSize || fileSize(this.destPath);
+      this._emitProgress(true);
+      return {
+        path: this.destPath,
+        resumedFrom: 0,
+        reused: false,
+        delta: true,
+        reusedBytes: res.reusedBytes,
+        fetchedBytes: res.fetchedBytes,
+      };
+    } finally {
+      this._stopTimer();
+      this._req = null;
+    }
   }
 
   _run(hash, resumeFromInput) {

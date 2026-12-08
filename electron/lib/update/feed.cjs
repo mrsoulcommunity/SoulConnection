@@ -37,6 +37,12 @@ function releaseBase() {
   return `https://github.com/${owner}/${repo}/releases/latest/download`;
 }
 
+function tagAssetUrl(version, assetName) {
+  const { owner, repo } = publishTarget();
+  const clean = String(version || '').trim().replace(/^v/i, '');
+  return `https://github.com/${owner}/${repo}/releases/download/v${clean}/${assetName}`;
+}
+
 function apiLatestUrl() {
   const { owner, repo } = publishTarget();
   return `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
@@ -163,6 +169,8 @@ function buildManifest(yml) {
     // `assetName` is already percent-encoded in the manifest, so it is used
     // verbatim in the URL.
     url: `${releaseBase()}/${assetName}`,
+    blockmapUrl: `${releaseBase()}/${assetName}.blockmap`,
+    rawAssetName: assetName,
     size,
     sha512,
     releaseDate: yml.releaseDate || null,
@@ -199,4 +207,5 @@ module.exports = {
   parseLatestYml,
   buildManifest,
   publishTarget,
+  tagAssetUrl,
 };

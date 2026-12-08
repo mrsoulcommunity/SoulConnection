@@ -128,7 +128,7 @@ class UpdateManager extends EventEmitter {
   start() {
     // Sweep leftovers from previous runs before anything else: a .part from a
     // download that was abandoned weeks ago is just occupied disk.
-    try { paths.prune(this.app, null); } catch { /* housekeeping is never fatal */ }
+    try { paths.prune(this.app, null, this.state.currentVersion); } catch { /* housekeeping is never fatal */ }
 
     this._firstCheckTimer = setTimeout(() => {
       this.check({ manual: false }).catch(() => {});
@@ -268,6 +268,19 @@ class UpdateManager extends EventEmitter {
       error: null,
     });
 
+    const prevInstaller = this.state.currentVersion
+      ? paths.existingInstaller(this.app, this.state.currentVersion)
+      : null;
+    const delta = prevInstaller && manifest.blockmapUrl
+      ? {
+          oldExePath: prevInstaller.path,
+          oldBlockmapPath: paths.blockmapPath(this.app, this.state.currentVersion),
+          oldBlockmapUrl: feed.tagAssetUrl(this.state.currentVersion, `${manifest.rawAssetName || manifest.assetName}.blockmap`),
+          newBlockmapUrl: manifest.blockmapUrl,
+          newBlockmapPath: paths.blockmapPath(this.app, manifest.version),
+        }
+      : null;
+
     let lastError = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
       const dl = new Download({
@@ -275,6 +288,7 @@ class UpdateManager extends EventEmitter {
         destPath,
         size: manifest.size,
         sha512: manifest.sha512,
+        delta,
       });
       this._download = dl;
 
@@ -296,7 +310,12 @@ class UpdateManager extends EventEmitter {
         const result = await dl.start();
         this._download = null;
         this._downloading = false;
-        try { paths.prune(this.app, manifest.version); } catch { /* non-fatal */ }
+        if (result.delta) {
+          const savedMb = ((result.reusedBytes || 0) / (1024 * 1024)).toFixed(1);
+          const fetchedMb = ((result.fetchedBytes || 0) / (1024 * 1024)).toFixed(1);
+          this.log(`[update] delta update applied: reused ${savedMb} MB, downloaded ${fetchedMb} MB`);
+        }
+        try { paths.prune(this.app, manifest.version, this.state.currentVersion); } catch { /* non-fatal */ }
         this._onReady(result.path, manifest);
         return this.getState();
       } catch (err) {
