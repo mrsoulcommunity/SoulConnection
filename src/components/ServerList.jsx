@@ -10,6 +10,7 @@ import * as engine from '../finder/testEngine.js';
 import { formatBytes, relativeTime, subUsageInfo } from '../utils/format.js';
 import { isMeasuring, pingMs, pingTitle, toneForMs } from '../utils/ping.js';
 import { menuAnchor } from '../utils/menuAnchor.js';
+import { normalizeSearch } from '../utils/searchText.mjs';
 import VirtualCards, { VIRTUALIZE_ABOVE } from './VirtualCards.jsx';
 
 function groupStats(items) {
@@ -268,12 +269,14 @@ const ServerCard = React.memo(function ServerCard({
               detail, so it moved down to the line that already carries secondary
               detail, and the name got the width back. */}
           <span className="addr mono">
-            <span className="proto-tag">{profile.protocol}</span>
+            <span className="proto-tag">{profile.protocol === 'shadowsocks' ? 'ss' : profile.protocol}</span>
             {/* Its own element because `text-overflow` cannot reach a bare text
                 node inside a flex row: the address was simply sliced off at the
                 edge, with nothing to say there was more. */}
             <span className="host">{profile.address}:{profile.port}</span>
-            {profile.totalBytes > 0 && <span className="usage-tag">· {formatBytes(profile.totalBytes)}</span>}
+            {profile.totalBytes > 0 && (
+              <span className="usage-tag">· {formatBytes(profile.totalBytes, profile.totalBytes >= 1024 ** 3 ? 1 : 0)}</span>
+            )}
           </span>
         </button>
         <PingPill entry={ping} onClick={() => onPing(profile.id)} />
@@ -445,9 +448,9 @@ function ServerList({
   // identical every time. `null` here is a stable value, so the memo holds.
   const pingsForSort = sortBy === 'ping' ? pings : null;
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearch(query);
     let list = !q ? profiles : profiles.filter((p) =>
-      (p.name || '').toLowerCase().includes(q) || (p.address || '').toLowerCase().includes(q)
+      normalizeSearch(p.name).includes(q) || normalizeSearch(p.address).includes(q)
     );
     if (sortBy === 'name') {
       list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
@@ -527,12 +530,23 @@ function ServerList({
         <div className="search-box">
           <Icon name="search" size={14} className="search-icon" />
           <input
-            className="search-input"
+            className={`search-input ${query ? 'has-clear' : ''}`}
             placeholder="جستجو…"
             aria-label="جستجو در کانفیگ‌ها"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {query && (
+            <button
+              type="button"
+              className="search-clear"
+              aria-label="پاک کردن جستجو"
+              title="پاک کردن"
+              onClick={() => setQuery('')}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          )}
         </div>
         <SelectMenu
           className="sort-select"
@@ -558,13 +572,13 @@ function ServerList({
         <button
           aria-label={sweeping
             ? (pingSweep.cancelled ? 'در حال توقف…' : `توقف اندازه‌گیری (${pingSweep.done} از ${pingSweep.total})`)
-            : 'اندازه‌گیری پینگ واقعی همه‌ی سرورها'}
+            : 'اندازه‌گیری پینگ همه‌ی سرورها'}
           className={`icon-btn ping-all ${sweeping ? 'busy' : ''}`}
           onClick={sweeping ? onCancelPingAll : runPingAll}
           disabled={sweeping && pingSweep.cancelled}
           title={sweeping
             ? (pingSweep.cancelled ? 'در حال توقف…' : `توقف اندازه‌گیری (${pingSweep.done} از ${pingSweep.total})`)
-            : 'اندازه‌گیری پینگ واقعی همه‌ی سرورها'}
+            : 'اندازه‌گیری پینگ همه‌ی سرورها'}
         >
           {sweeping
             ? <SweepRing done={pingSweep.done} total={pingSweep.total} stopping={pingSweep.cancelled} />
@@ -631,123 +645,110 @@ function ServerList({
                 className={`group-head sub ${critical ? 'critical' : ''}`}
                 onContextMenu={(e) => openSubMenu(e, group.sub)}
               >
-                <div className="group-col-lead">
-                  <button
-                    type="button"
-                    aria-label="به‌روزرسانی ساب‌اسکریپشن"
-                    className="group-lead-btn refresh"
-                    onClick={() => onRefreshSubscription(group.sub.id)}
-                    disabled={isRefreshing}
-                    title={`به‌روزرسانی · ${relativeTime(group.sub.lastUpdated)}`}
-                  >
-                    <Icon name="refresh" size={16} className={isRefreshing ? 'spin-icon' : ''} />
-                  </button>
+                <div className="group-head-row">
                   <button
                     type="button"
                     aria-label={isCollapsed ? 'باز کردن گروه' : 'جمع‌کردن گروه'}
                     aria-expanded={!isCollapsed}
-                    className="group-lead-btn toggle"
+                    className="group-toggle"
                     onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !c[group.key] }))}
-                    title={isCollapsed ? 'باز کردن' : 'جمع‌کردن'}
                   >
                     <span className={`chev ${isCollapsed ? 'closed' : ''}`}>
-                      <Icon name="chevron" size={14} />
+                      <Icon name="chevron" size={13} />
                     </span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  className="group-col-main"
-                  aria-expanded={!isCollapsed}
-                  onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !c[group.key] }))}
-                >
-                  <div className="group-title-row">
                     <span className="group-sub-name">
-                      <bdi dir="auto">{`${group.sub.name} (${group.items.length})`}</bdi>
+                      <bdi dir="auto">{group.sub.name}</bdi>
                     </span>
-                    {isPinned && <Icon name="pin" size={12} className="group-pin" />}
-                  </div>
-
-                  {usageInfo ? (
-                    <>
-                      <div className="sub-usage-bar">
-                        <div
-                          className={`sub-usage-fill ${critical ? 'critical' : ''}`}
-                          style={{
-                            transform: `scaleX(${
-                              usageInfo.total > 0
-                                ? Math.max(usageInfo.pct, 3) / 100
-                                : 0.04
-                            })`,
-                          }}
-                        />
-                      </div>
-                      <div className="sub-usage-meta">
-                        <span className="sub-usage-amount mono" dir="ltr">
-                          {usageInfo.total > 0
-                            ? `${formatBytes(usageInfo.used, 2)} / ${formatBytes(usageInfo.total, 1)}`
-                            : `${formatBytes(usageInfo.used, 2)} / ∞`}
-                        </span>
-                        <span className={`sub-usage-exp ${usageInfo.expired ? 'critical' : ''}`}>
-                          {usageInfo.daysLeft === null
-                            ? <span className="mono">∞</span>
-                            : usageInfo.expired
-                              ? 'منقضی شده'
-                              : `${usageInfo.daysLeft} روز`}
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="sub-usage-bar idle" />
-                      <div className="sub-usage-meta">
-                        <span className="sub-usage-updated">{relativeTime(group.sub.lastUpdated)}</span>
-                        {group.stats.totalBytes > 0 && (
-                          <span className="sub-usage-amount mono" dir="ltr">{formatBytes(group.stats.totalBytes)}</span>
-                        )}
-                      </div>
-                    </>
-                  )}
-
-                  {critical && (
-                    <div className="usage-warn">
-                      <Icon name="info" size={11} />
-                      {usageInfo.expired ? 'منقضی شده' : 'حجم به پایان رسیده'}
-                    </div>
-                  )}
-                </button>
-
-                <div className="group-col-actions">
-                  {(() => {
-                    const subSweeping = sweeping && pingSweep?.scope === group.sub.id;
-                    return (
-                      <button
-                        type="button"
-                        aria-label={subSweeping ? 'توقف پینگ واقعی' : 'پینگ واقعی سرورهای این ساب‌اسکریپشن'}
-                        className={`group-action-icon test ${subSweeping ? 'busy' : ''}`}
-                        onClick={() => handleSubRealPing(group.sub, group.items)}
-                        disabled={subSweeping && pingSweep.cancelled}
-                        title={subSweeping
-                          ? (pingSweep.cancelled ? 'در حال توقف…' : `توقف تست (${pingSweep.done} از ${pingSweep.total})`)
-                          : 'پینگ واقعی سرورهای این ساب‌اسکریپشن'}
-                      >
-                        {subSweeping
-                          ? <SweepRing done={pingSweep.done} total={pingSweep.total} stopping={pingSweep.cancelled} />
-                          : <Icon name="gauge" size={17} />}
-                      </button>
-                    );
-                  })()}
-                  <button
-                    type="button"
-                    aria-label="گزینه‌های ساب‌اسکریپشن"
-                    className="group-action-icon more"
-                    onClick={(e) => openSubMenu(e, group.sub)}
-                    title="گزینه‌های بیشتر"
-                  >
-                    <Icon name="more" size={14} />
+                    <span className="group-count mono">({group.items.length})</span>
+                    {isPinned && <Icon name="pin" size={11} className="group-pin" />}
                   </button>
+
+                  <div className="group-col-actions">
+                    <button
+                      type="button"
+                      aria-label="به‌روزرسانی ساب‌اسکریپشن"
+                      className="group-action-icon refresh"
+                      onClick={() => onRefreshSubscription(group.sub.id)}
+                      disabled={isRefreshing}
+                      title={`به‌روزرسانی · ${relativeTime(group.sub.lastUpdated)}`}
+                    >
+                      <Icon name="refresh" size={13} className={isRefreshing ? 'spin-icon' : ''} />
+                    </button>
+                    {(() => {
+                      const subSweeping = sweeping && pingSweep?.scope === group.sub.id;
+                      return (
+                        <button
+                          type="button"
+                          aria-label={subSweeping ? 'توقف پینگ واقعی' : 'پینگ واقعی سرورهای این ساب‌اسکریپشن'}
+                          className={`group-action-icon test ${subSweeping ? 'busy' : ''}`}
+                          onClick={() => handleSubRealPing(group.sub, group.items)}
+                          disabled={subSweeping && pingSweep.cancelled}
+                          title={subSweeping
+                            ? (pingSweep.cancelled ? 'در حال توقف…' : `توقف تست (${pingSweep.done} از ${pingSweep.total})`)
+                            : 'پینگ واقعی سرورهای این ساب‌اسکریپشن'}
+                        >
+                          {subSweeping
+                            ? <SweepRing done={pingSweep.done} total={pingSweep.total} stopping={pingSweep.cancelled} />
+                            : <Icon name="gauge" size={14} />}
+                        </button>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      aria-label="گزینه‌های ساب‌اسکریپشن"
+                      className="group-action-icon more"
+                      onClick={(e) => openSubMenu(e, group.sub)}
+                      title="گزینه‌های بیشتر"
+                    >
+                      <Icon name="more" size={13} />
+                    </button>
+                  </div>
                 </div>
+
+                {usageInfo ? (
+                  <div className="sub-usage-block">
+                    <div className="sub-usage-bar">
+                      <div
+                        className={`sub-usage-fill ${critical ? 'critical' : ''}`}
+                        style={{
+                          transform: `scaleX(${
+                            usageInfo.total > 0
+                              ? Math.max(usageInfo.pct, 3) / 100
+                              : 0.04
+                          })`,
+                        }}
+                      />
+                    </div>
+                    <div className="sub-usage-meta">
+                      <span className="sub-usage-amount">
+                        {usageInfo.total > 0
+                          ? <bdi className="mono" dir="ltr">{`${formatBytes(usageInfo.used, 1)} / ${formatBytes(usageInfo.total, 1)}`}</bdi>
+                          : <><bdi className="mono" dir="ltr">{formatBytes(usageInfo.used, 1)}</bdi> مصرف</>}
+                      </span>
+                      <span className={`sub-usage-exp ${usageInfo.expired ? 'critical' : ''}`}>
+                        {usageInfo.daysLeft === null
+                          ? 'نامحدود'
+                          : usageInfo.expired
+                            ? 'منقضی شده'
+                            : `${usageInfo.daysLeft} روز`}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="sub-usage-meta">
+                    <span className="sub-usage-updated">{relativeTime(group.sub.lastUpdated)}</span>
+                    {group.stats.totalBytes > 0 && (
+                      <span className="sub-usage-amount mono" dir="ltr">{formatBytes(group.stats.totalBytes)}</span>
+                    )}
+                  </div>
+                )}
+
+                {critical && (
+                  <div className="usage-warn">
+                    <Icon name="info" size={11} />
+                    {usageInfo.expired ? 'منقضی شده' : 'حجم به پایان رسیده'}
+                  </div>
+                )}
               </div>
             )}
 

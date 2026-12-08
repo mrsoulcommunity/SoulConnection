@@ -1,25 +1,17 @@
 import React from 'react';
 import { scoreTone } from '../../utils/score.js';
 
-// The small SVG readouts the result cards are built from. Kept separate from
-// FinderCard so the card file stays about layout, not geometry.
-
-export function ScoreRing({ score }) {
+export function ScoreBadge({ score }) {
+  if (score == null) return null;
   const tone = scoreTone(score);
-  const C = 2 * Math.PI * 13;
-  const off = score == null ? C : C * (1 - score / 100);
   return (
-    <div className={`score-ring tone-${tone}`} title="امتیاز سلامت (0 تا 100)">
-      <svg viewBox="0 0 32 32" aria-hidden="true">
-        <circle className="ring-bg" cx="16" cy="16" r="13" />
-        <circle className="ring-val" cx="16" cy="16" r="13" strokeDasharray={C} strokeDashoffset={off} />
-      </svg>
-      <span className="mono">{score == null ? '–' : score}</span>
-    </div>
+    <span className={`sf-score tone-${tone} mono`} title="امتیاز سلامت (0 تا 100)">
+      {score}
+    </span>
   );
 }
 
-export function Sparkline({ values, tone = 'good', width = 200, height = 36 }) {
+export function Sparkline({ values, tone = 'good', width = 200, height = 32 }) {
   if (!values || values.length < 2) return null;
   const ok = values.map((v) => (v > 0 ? v : null));
   const max = Math.max(...ok.filter((v) => v != null), 1);
@@ -36,11 +28,13 @@ export function Sparkline({ values, tone = 'good', width = 200, height = 36 }) {
   );
 }
 
-export function Metric({ label, value, tone = 'na', ltr }) {
+export function Metric({ label, value, tone = 'na', ltr = false }) {
   return (
-    <div className="metric">
-      <span className="metric-label">{label}</span>
-      <span className={`metric-value tone-${tone} ${ltr ? 'mono' : ''}`}>{value}</span>
+    <div className="sf-metric">
+      <span className="sf-metric-label">{label}</span>
+      <span className={`sf-metric-value tone-${tone}`}>
+        {ltr ? <bdi className="mono" dir="ltr">{value}</bdi> : value}
+      </span>
     </div>
   );
 }

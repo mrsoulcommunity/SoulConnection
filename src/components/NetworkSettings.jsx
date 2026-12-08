@@ -277,7 +277,7 @@ export default function NetworkSettings({
           onCommit={(v) => onUpdateChecked({ [`${prefix}Password`]: v })}
         />
         {portsLocked && (
-          <p className="setting-hint" style={{ marginTop: -4, marginBottom: 10 }}>
+          <p className="setting-hint settings-note">
             برای تغییر این تنظیمات، اول قطع اتصال کن.
           </p>
         )}

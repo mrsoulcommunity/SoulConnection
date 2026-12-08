@@ -1,185 +1,288 @@
 import React from 'react';
 import Icon from '../Icon.jsx';
 import SelectMenu from '../SelectMenu.jsx';
-import { SORTS } from './finderShared.js';
+import * as engine from '../../finder/testEngine.js';
+import { MODES, SORTS, fmtEta } from './finderShared.js';
+import { PRIORITIES } from '../../utils/score.js';
 
-// The finder's filtering surface: search box with recent queries, the quick
-// filter chips, the advanced panel, and the sort axis. Fully presentational
-// -- every piece of state lives in ServerFinder and arrives as props, so this
-// file is only about layout.
+// Minimal two-row header for the Server Finder:
+//   Row 1: Search bar + Esc close
+//   Row 2: Quick filter pills, sort, filter popover toggle, and test launcher
+// Secondary facets (protocol, subscription, country, network, security,
+// scoring priority) live inside the collapsible filter drawer so the main bar
+// stays calm and fits on one line.
 export default function FinderToolbar({
   searchRef,
   query, onQueryChange, onQueryCommit,
   searchFocused, onSearchFocus, onSearchBlur,
   recent, onPickRecent, onClearRecent,
-  profilesCount,
+  profilesCount, filteredCount,
   chips, onChipsChange,
   facets, subscriptions,
   advOpen, onToggleAdv, adv, onAdvChange,
   sortBy, onSortChange,
+  t, running, mode, onModeChange, priority, onPriorityChange,
+  onStart, eta, onOpenDash,
   onClose,
 }) {
-  const activeChips = chips.fav || chips.tested || chips.protocols.length > 0;
-  const advCount = ['sub', 'country', 'network', 'security'].filter((k) => adv[k]).length;
+  const quickActive = chips.fav || chips.tested;
+  const advCount = ['sub', 'country', 'network', 'security'].filter((k) => adv[k]).length
+    + (chips.protocols.length > 0 ? 1 : 0);
 
   return (
-    <>
-      {/* ---- search head ---- */}
-      <div className="finder-head">
-        <div className="finder-brand" aria-hidden="true">
-          <Icon name="radar" size={16} />
-          <span>سرور یاب</span>
-        </div>
-        <div className="finder-search">
-          <Icon name="search" size={17} className="fs-icon" />
+    <div className="sf-top">
+      <div className="sf-head">
+        <div className="sf-search">
+          <Icon name="search" size={16} className="sf-search-icon" />
           <input
             ref={searchRef}
             autoFocus
             value={query}
             aria-label="جستجوی سرور"
-            placeholder="جستجوی نام، کشور، شهر، پروتکل، ساب‌اسکریپشن…"
+            placeholder={`جستجو در میان ${profilesCount} سرور (نام، کشور، پروتکل…)`}
             onChange={(e) => onQueryChange(e.target.value)}
             onFocus={onSearchFocus}
             onBlur={onSearchBlur}
             onKeyDown={(e) => { if (e.key === 'Enter') { onQueryCommit(); e.target.blur(); } }}
           />
           {query && (
-            <button className="fs-clear" onClick={() => onQueryChange('')} title="پاک کردن" aria-label="پاک کردن جستجو">
+            <button
+              type="button"
+              className="sf-clear"
+              onClick={() => onQueryChange('')}
+              title="پاک کردن"
+              aria-label="پاک کردن جستجو"
+            >
               <Icon name="close" size={13} />
             </button>
           )}
         </div>
-        <button className="icon-btn ghost finder-close" onClick={onClose} title="بستن (Esc)" aria-label="بستن سرور یاب">
+        <button
+          type="button"
+          className="icon-btn ghost sf-close"
+          onClick={onClose}
+          title="بستن (Esc)"
+          aria-label="بستن سرور یاب"
+        >
           <Icon name="close" size={16} />
         </button>
       </div>
 
       {searchFocused && !query && recent.length > 0 && (
-        <div className="recent-row">
+        <div className="sf-recent">
           <Icon name="history" size={12} />
           {recent.map((r) => (
-            <button key={r} className="recent-chip" onMouseDown={() => onPickRecent(r)}>{r}</button>
+            <button key={r} type="button" className="sf-recent-chip" onMouseDown={() => onPickRecent(r)}>{r}</button>
           ))}
-          <button className="recent-clear" onMouseDown={onClearRecent}>پاک کردن</button>
+          <button type="button" className="sf-recent-clear" onMouseDown={onClearRecent}>پاک کردن</button>
         </div>
       )}
 
-      {/* ---- quick filters + sort ---- */}
-      <div className="chip-row">
-        <button
-          className={`chip ${!activeChips ? 'on' : ''}`}
-          onClick={() => onChipsChange({ fav: false, tested: false, protocols: [] })}
-        >
-          همه <span className="chip-n mono">{profilesCount}</span>
-        </button>
-        <button
-          className={`chip ${chips.fav ? 'on' : ''}`}
-          aria-pressed={chips.fav}
-          onClick={() => onChipsChange({ ...chips, fav: !chips.fav })}
-        >
-          <Icon name="star" size={12} /> موردعلاقه
-        </button>
-        <button
-          className={`chip ${chips.tested ? 'on' : ''}`}
-          aria-pressed={chips.tested}
-          onClick={() => onChipsChange({ ...chips, tested: !chips.tested })}
-        >
-          <Icon name="check" size={12} /> تست‌شده
-        </button>
-        {facets.protocols.slice(0, 4).map(([proto, n]) => (
-          <button
-            key={proto}
-            className={`chip mono ${chips.protocols.includes(proto) ? 'on' : ''}`}
-            aria-pressed={chips.protocols.includes(proto)}
-            onClick={() => onChipsChange({
-              ...chips,
-              protocols: chips.protocols.includes(proto)
-                ? chips.protocols.filter((x) => x !== proto)
-                : [...chips.protocols, proto],
-            })}
-          >
-            {proto} <span className="chip-n mono">{n}</span>
-          </button>
-        ))}
+      <div className="sf-bar">
+        <div className="sf-bar-filters">
+          <div className="sf-seg" role="group" aria-label="فیلتر سریع">
+            <button
+              type="button"
+              className={`sf-seg-btn ${!quickActive ? 'on' : ''}`}
+              onClick={() => onChipsChange({ ...chips, fav: false, tested: false })}
+            >
+              همه
+            </button>
+            <button
+              type="button"
+              className={`sf-seg-btn ${chips.fav ? 'on' : ''}`}
+              aria-pressed={chips.fav}
+              onClick={() => onChipsChange({ ...chips, fav: !chips.fav })}
+            >
+              موردعلاقه
+            </button>
+            <button
+              type="button"
+              className={`sf-seg-btn ${chips.tested ? 'on' : ''}`}
+              aria-pressed={chips.tested}
+              onClick={() => onChipsChange({ ...chips, tested: !chips.tested })}
+            >
+              تست‌شده
+            </button>
+          </div>
 
-        <div className="chip-row-end">
+          <button
+            type="button"
+            className={`sf-pill-btn ${advOpen || advCount ? 'on' : ''}`}
+            aria-expanded={advOpen}
+            onClick={onToggleAdv}
+            title="فیلترهای پیشرفته و اولویت امتیازدهی"
+          >
+            <Icon name="filter" size={13} />
+            <span>فیلتر</span>
+            {advCount > 0 && <span className="sf-badge mono">{advCount}</span>}
+          </button>
+
           <SelectMenu
-            className="finder-select sort-axis"
+            className="sf-select"
             value={sortBy}
             ariaLabel="مرتب‌سازی نتایج"
             title="مرتب‌سازی نتایج"
-            options={SORTS.map(([k, l]) => ({ value: k, label: `ترتیب: ${l}` }))}
+            options={SORTS.map(([k, l]) => ({ value: k, label: l }))}
             onChange={onSortChange}
           />
-          <button
-            className={`chip adv-toggle ${advOpen || advCount ? 'on' : ''}`}
-            aria-expanded={advOpen}
-            onClick={onToggleAdv}
-          >
-            <Icon name="filter" size={12} /> فیلتر پیشرفته
-            {advCount > 0 && <span className="chip-n mono">{advCount}</span>}
-            <Icon name="chevron" size={11} className={advOpen ? 'flip' : ''} />
-          </button>
+        </div>
+
+        <div className="sf-bar-test">
+          {!running ? (
+            <>
+              <div className="sf-seg" role="radiogroup" aria-label="روش تست">
+                {MODES.map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m.key}
+                    aria-label={m.desc}
+                    title={m.desc}
+                    className={`sf-seg-btn ${mode === m.key ? 'on' : ''}`}
+                    onClick={() => onModeChange(m.key)}
+                  >
+                    {m.key === 'ping' ? 'پینگ' : m.key === 'real' ? 'واقعی' : 'سرعت'}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn primary sf-run-btn"
+                onClick={onStart}
+                disabled={!filteredCount}
+              >
+                <Icon name="play" size={12} />
+                <span>تست {filteredCount}</span>
+              </button>
+            </>
+          ) : (
+            <div className="sf-running-pill">
+              <button type="button" className="sf-running-dash" onClick={onOpenDash} title="مشاهده وضعیت زنده">
+                <span className="spin" aria-hidden="true" />
+                <span className="mono">{t.done}/{t.total}</span>
+                {t.status === 'paused'
+                  ? <span className="sf-running-eta">متوقف</span>
+                  : eta != null && <span className="sf-running-eta">{fmtEta(eta)}</span>}
+              </button>
+              {t.status === 'paused' ? (
+                <button type="button" className="icon-btn ghost" onClick={engine.resume} title="ادامه" aria-label="ادامه‌ی تست">
+                  <Icon name="play" size={13} />
+                </button>
+              ) : (
+                <button type="button" className="icon-btn ghost" onClick={engine.pause} title="توقف موقت" aria-label="توقف موقت تست">
+                  <Icon name="pause" size={13} />
+                </button>
+              )}
+              <button type="button" className="icon-btn ghost" onClick={engine.cancelAll} title="لغو تست" aria-label="لغو تست">
+                <Icon name="stop" size={12} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* ---- advanced filters ---- */}
       {advOpen && (
-        <div className="adv-panel">
-          <label>
-            <span>ساب‌اسکریپشن</span>
-            <SelectMenu
-              className="finder-select"
-              ariaLabel="ساب‌اسکریپشن"
-              value={adv.sub}
-              options={[{ value: '', label: 'همه' }, ...subscriptions.map((s) => ({ value: s.id, label: s.name }))]}
-              onChange={(val) => onAdvChange({ ...adv, sub: val })}
-            />
-          </label>
-          <label>
-            <span>کشور</span>
-            <SelectMenu
-              className="finder-select"
-              ariaLabel="کشور"
-              value={adv.country}
-              options={[{ value: '', label: 'همه' }, ...facets.countries.map((c) => ({ value: c.iso, label: `${c.iso} · ${c.label}` }))]}
-              onChange={(val) => onAdvChange({ ...adv, country: val })}
-            />
-          </label>
-          {facets.networks.length > 1 && (
+        <div className="sf-drawer">
+          {facets.protocols.length > 1 && (
+            <div className="sf-drawer-protos">
+              <span className="sf-drawer-label">پروتکل</span>
+              <div className="sf-proto-pills">
+                {facets.protocols.map(([proto, n]) => {
+                  const active = chips.protocols.includes(proto);
+                  return (
+                    <button
+                      key={proto}
+                      type="button"
+                      className={`sf-proto-chip mono ${active ? 'on' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => onChipsChange({
+                        ...chips,
+                        protocols: active
+                          ? chips.protocols.filter((x) => x !== proto)
+                          : [...chips.protocols, proto],
+                      })}
+                    >
+                      {proto === 'shadowsocks' ? 'ss' : proto}
+                      <span>{n}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="sf-drawer-grid">
             <label>
-              <span>شبکه</span>
+              <span>ساب‌اسکریپشن</span>
               <SelectMenu
-                className="finder-select"
-                ariaLabel="شبکه"
-                value={adv.network}
-                options={[{ value: '', label: 'همه' }, ...facets.networks.map((n) => ({ value: n, label: n }))]}
-                onChange={(val) => onAdvChange({ ...adv, network: val })}
+                className="sf-select full"
+                ariaLabel="ساب‌اسکریپشن"
+                value={adv.sub}
+                options={[{ value: '', label: 'همه' }, ...subscriptions.map((s) => ({ value: s.id, label: s.name }))]}
+                onChange={(val) => onAdvChange({ ...adv, sub: val })}
               />
             </label>
-          )}
-          {facets.securities.length > 1 && (
             <label>
-              <span>امنیت</span>
+              <span>کشور</span>
               <SelectMenu
-                className="finder-select"
-                ariaLabel="امنیت"
-                value={adv.security}
-                options={[{ value: '', label: 'همه' }, ...facets.securities.map((s) => ({ value: s, label: s }))]}
-                onChange={(val) => onAdvChange({ ...adv, security: val })}
+                className="sf-select full"
+                ariaLabel="کشور"
+                value={adv.country}
+                options={[{ value: '', label: 'همه' }, ...facets.countries.map((c) => ({ value: c.iso, label: `${c.iso} · ${c.label}` }))]}
+                onChange={(val) => onAdvChange({ ...adv, country: val })}
               />
             </label>
-          )}
-          {advCount > 0 && (
-            <button
-              className="btn mini adv-reset"
-              onClick={() => onAdvChange({ sub: '', country: '', network: '', security: '' })}
-            >
-              حذف فیلترها
-            </button>
-          )}
+            {facets.networks.length > 1 && (
+              <label>
+                <span>شبکه</span>
+                <SelectMenu
+                  className="sf-select full"
+                  ariaLabel="شبکه"
+                  value={adv.network}
+                  options={[{ value: '', label: 'همه' }, ...facets.networks.map((n) => ({ value: n, label: n }))]}
+                  onChange={(val) => onAdvChange({ ...adv, network: val })}
+                />
+              </label>
+            )}
+            {facets.securities.length > 1 && (
+              <label>
+                <span>امنیت</span>
+                <SelectMenu
+                  className="sf-select full"
+                  ariaLabel="امنیت"
+                  value={adv.security}
+                  options={[{ value: '', label: 'همه' }, ...facets.securities.map((s) => ({ value: s, label: s }))]}
+                  onChange={(val) => onAdvChange({ ...adv, security: val })}
+                />
+              </label>
+            )}
+            <label>
+              <span>اولویت امتیازدهی</span>
+              <SelectMenu
+                className="sf-select full"
+                ariaLabel="اولویت پیشنهاد و امتیازدهی"
+                value={priority}
+                options={PRIORITIES.map((p) => ({ value: p.key, label: p.label }))}
+                onChange={onPriorityChange}
+              />
+            </label>
+            {advCount > 0 && (
+              <button
+                type="button"
+                className="btn mini sf-drawer-reset"
+                onClick={() => {
+                  onChipsChange({ ...chips, protocols: [] });
+                  onAdvChange({ sub: '', country: '', network: '', security: '' });
+                }}
+              >
+                پاک‌کردن فیلترها
+              </button>
+            )}
+          </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

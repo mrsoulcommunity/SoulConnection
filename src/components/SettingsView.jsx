@@ -109,6 +109,7 @@ export default function SettingsView({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('general');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [showAllUsage, setShowAllUsage] = useState(false);
   const viewRef = useRef(null);
   const totalUsage = (profiles || []).reduce((sum, p) => sum + (p.totalBytes || 0), 0);
   const usedProfiles = useMemo(
@@ -155,7 +156,7 @@ export default function SettingsView({
             <Section title="اتصال" icon="bolt" description="رفتار برنامه هنگام اجرا و اتصال">
               <Toggle
                 label="اجرای خودکار با ویندوز"
-                hint="Soul Connection هنگام ورود به ویندوز خودکار اجرا می‌شود"
+                hint={<>برنامه‌ی <bdi dir="ltr">Soul Connection</bdi> هنگام ورود به ویندوز خودکار اجرا می‌شود</>}
                 checked={settings.launchOnStartup}
                 onChange={(v) => onUpdate({ launchOnStartup: v })}
               />
@@ -329,7 +330,7 @@ export default function SettingsView({
                   هنوز از هیچ سروری ترافیکی عبور نکرده است.
                 </p>
               )}
-              {usedProfiles.map((p) => (
+              {(showAllUsage ? usedProfiles : usedProfiles.slice(0, 6)).map((p) => (
                 <div className="setting-row" key={p.id}>
                   <div className="setting-text">
                     <span className="setting-label">{p.name || p.address}</span>
@@ -340,6 +341,15 @@ export default function SettingsView({
                   </button>
                 </div>
               ))}
+              {usedProfiles.length > 6 && (
+                <button
+                  type="button"
+                  className="settings-expand-btn"
+                  onClick={() => setShowAllUsage((v) => !v)}
+                >
+                  {showAllUsage ? 'نمایش کمتر' : `نمایش همه‌ی ${usedProfiles.length} سرور`}
+                </button>
+              )}
             </Section>
 
             <Section title="تاریخچه‌ی نشست‌ها" icon="history" description="نگه‌داشتن سابقه‌ی اتصال‌ها برای گزارش مصرف">

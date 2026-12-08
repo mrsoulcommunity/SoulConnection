@@ -3,6 +3,11 @@ import Icon from './Icon.jsx';
 import ModalShell from './ModalShell.jsx';
 import { Section, Toggle } from './settingsPrimitives.jsx';
 import { ConfirmModal } from './ManageModals.jsx';
+import { normalizeSearch } from '../utils/searchText.mjs';
+
+// Cached across tab switches so leaving and returning to Routing doesn't
+// blank the running-apps list back to a loading spinner every time.
+let cachedApps = null;
 
 // "قوانین مسیریابی" -- the Routing Rules screen: pick the overall mode, then
 // decide per application and per destination.
@@ -21,13 +26,13 @@ const MODES = [
   {
     key: 'direct',
     title: 'همه مستقیم',
-    hint: 'هیچ ترافیکی از تونل عبور نمی‌کند',
+    hint: 'تمام ترافیک بدون تونل ارسال می‌شود',
     icon: 'globe',
   },
   {
     key: 'smart',
     title: 'بر اساس قوانین',
-    hint: 'هر برنامه و هر دامنه، مسیر خودش را دارد',
+    hint: 'مسیر دلخواه برای هر برنامه و دامنه',
     icon: 'filter',
   },
 ];
@@ -132,7 +137,7 @@ function RuleModal({ initial, onClose, onSave }) {
 
       <div className="field">
         <label className="field-label">دامنه یا مقصد</label>
-        <input className="mono" value={domain} placeholder="example.com یا ‎*.example.com" onChange={(e) => setDomain(e.target.value)} />
+        <input className="mono" dir="ltr" value={domain} placeholder="example.com / *.example.com" onChange={(e) => setDomain(e.target.value)} />
         <span className="field-hint">خالی یعنی «همه‌ی مقصدها». برای همه‌ی زیردامنه‌ها از <bdi dir="ltr">*.example.com</bdi> استفاده کن.</span>
       </div>
 
@@ -170,9 +175,9 @@ function RunningApps({ appsState, onReload, routeOf, onPick, busyExe }) {
   const { apps, loading, error } = appsState;
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearch(query);
     if (!q) return apps;
-    return apps.filter((a) => a.name.toLowerCase().includes(q) || a.exe.includes(q));
+    return apps.filter((a) => normalizeSearch(a.name).includes(q) || normalizeSearch(a.exe).includes(q));
   }, [apps, query]);
 
   const foreground = filtered.filter((a) => a.windowed);
@@ -209,18 +214,18 @@ function RunningApps({ appsState, onReload, routeOf, onPick, busyExe }) {
           />
         </label>
         <button aria-label="تازه‌سازی فهرست" className="icon-btn" onClick={onReload} disabled={loading} title="تازه‌سازی فهرست">
-          <Icon name="refresh" size={14} />
+          <Icon name="refresh" size={14} className={loading ? 'spin-icon' : ''} />
         </button>
       </div>
 
-      {loading && <div className="app-list-note">در حال خواندن فهرست برنامه‌های در حال اجرا…</div>}
-      {error && !loading && (
+      {loading && apps.length === 0 && <div className="app-list-note">در حال خواندن فهرست برنامه‌های در حال اجرا…</div>}
+      {error && !loading && apps.length === 0 && (
         <div className="app-list-note error">
           {error} — می‌توانی با دکمه‌ی «قانون جدید» نام فایل اجرایی را دستی وارد کنی.
         </div>
       )}
 
-      {!loading && !error && (
+      {(apps.length > 0 || (!loading && !error)) && (
         <div className="app-list">
           {foreground.length > 0 && <div className="app-group-title">برنامه‌های باز</div>}
           {foreground.map(row)}
@@ -252,7 +257,11 @@ export default function RoutingRules({
   // no undo, in a table where the button next to it is "edit". Every other
   // delete in the app already asks; this one is no less permanent.
   const [confirmDelete, setConfirmDelete] = useState(null);
-  const [appsState, setAppsState] = useState({ apps: [], loading: false, error: null });
+  const [appsState, setAppsState] = useState(() => ({
+    apps: cachedApps || [],
+    loading: false,
+    error: null,
+  }));
   const [busyExe, setBusyExe] = useState(null);
   const rules = routing?.rules || [];
   const mode = routing?.mode || 'proxy';
@@ -262,9 +271,11 @@ export default function RoutingRules({
     setAppsState((s) => ({ ...s, loading: true, error: null }));
     try {
       const r = await window.soul.listApps(force);
-      setAppsState({ apps: r.apps || [], loading: false, error: r.error || null });
+      const list = r.apps || [];
+      cachedApps = list;
+      setAppsState({ apps: list, loading: false, error: r.error || null });
     } catch (err) {
-      setAppsState({ apps: [], loading: false, error: err.message || 'فهرست برنامه‌ها خوانده نشد' });
+      setAppsState((s) => ({ apps: s.apps, loading: false, error: err.message || 'فهرست برنامه‌ها خوانده نشد' }));
     }
   }, []);
 
@@ -414,9 +425,11 @@ export default function RoutingRules({
                 <div className={`rule-row ${rule.enabled ? '' : 'off'}`} key={rule.id}>
                   <span className="rule-app">
                     <span className="rule-app-name">{rule.appName || '—'}</span>
-                    {rule.exe && <span className="rule-exe mono">{rule.exe}</span>}
+                    {rule.exe && <span className="rule-exe mono" dir="ltr">{rule.exe}</span>}
                   </span>
-                  <span className={`rule-dest ${rule.domain ? 'mono' : ''}`.trim()}>{rule.domain || 'همه'}</span>
+                  <span className={`rule-dest ${rule.domain ? 'mono' : ''}`.trim()}>
+                    {rule.domain ? <bdi dir="ltr">{rule.domain}</bdi> : 'همه'}
+                  </span>
                   <span><RouteChip route={rule.route} /></span>
                   <span className="rule-actions">
                     <button
@@ -481,7 +494,7 @@ export default function RoutingRules({
           <Section title="شبکه محلی" icon="wifi" description="اتصال‌های داخلی سیستم و شبکه">
             <Toggle
               label="شبکه محلی همیشه مستقیم"
-              hint="localhost، ‎127.0.0.1، شبکه‌های خصوصی و آدرس‌های LAN هرگز از تونل عبور نمی‌کنند"
+              hint={<>آدرس‌های <bdi dir="ltr">localhost</bdi>، <bdi dir="ltr">127.0.0.1</bdi>، شبکه‌های خصوصی و آدرس‌های LAN هرگز از تونل عبور نمی‌کنند</>}
               checked={routing?.lanDirect !== false}
               onChange={onSetLanDirect}
             />
@@ -552,6 +565,7 @@ function BulkDomains({ onAdd }) {
       </div>
       <textarea
         className="mono bypass-textarea"
+        dir="ltr"
         id={id}
         aria-describedby={hintId}
         value={text}

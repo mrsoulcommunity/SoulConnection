@@ -67,7 +67,7 @@ function locationOf(status) {
   const code = status.countryCode ? String(status.countryCode).toUpperCase() : null;
   const country = countryNameFa(status.countryCode) || status.country || status.countryCode;
   if (!country && !status.city) return null;
-  return { code, text: [status.city, country].filter(Boolean).join('، ') };
+  return { code, city: status.city || null, country: country || null };
 }
 
 function QualityBars({ bars, tone }) {
@@ -97,7 +97,7 @@ function Field({ label, children, wide, mono, title, onClick, className = '' }) 
   );
 }
 
-function TunnelStatus({ connectionState, activeProfile, systemProxy, onToast }) {
+function TunnelStatus({ connectionState, connectionMode, activeProfile, systemProxy, onToast }) {
   // The quality bars are the only thing here that moves on the telemetry tick,
   // so it is subscribed to directly instead of arriving as a prop -- App no
   // longer re-renders for it at all. See telemetryStore.js.
@@ -302,7 +302,11 @@ function TunnelStatus({ connectionState, activeProfile, systemProxy, onToast }) 
               {location ? (
                 <>
                   {location.code && <span className="country-badge mono">{location.code}</span>}
-                  <span className="tunnel-ellipsis">{location.text}</span>
+                  <span className="tunnel-ellipsis tunnel-location">
+                    {location.country}
+                    {location.country && location.city && ' · '}
+                    {location.city && <bdi dir="ltr">{location.city}</bdi>}
+                  </span>
                 </>
               ) : hasIp ? '—' : <span className="tunnel-skeleton" />}
             </Field>
@@ -328,14 +332,16 @@ function TunnelStatus({ connectionState, activeProfile, systemProxy, onToast }) 
                 this agrees with Settings by construction rather than by two
                 places happening to track the same flag. */}
             <Field label="پروکسی سیستم">
-              <span className={`tunnel-ellipsis ${sp.active ? 'tone-good' : sp.pending ? 'tone-mid' : ''}`}>
-                {sp.active
-                  ? `فعال · ${sp.port}`
-                  : sp.pending
-                    ? 'در انتظار اعمال'
-                    : sp.foreign
-                      ? 'پروکسی دیگری فعال است'
-                      : 'غیرفعال'}
+              <span className={`tunnel-ellipsis ${sp.active || connectionMode === 'tun' ? 'tone-good' : sp.pending ? 'tone-mid' : ''}`}>
+                {connectionMode === 'tun'
+                  ? 'تانل کامل (TUN)'
+                  : sp.active
+                    ? `فعال · ${sp.port}`
+                    : sp.pending
+                      ? 'در انتظار اعمال'
+                      : sp.foreign
+                        ? 'پروکسی دیگری فعال است'
+                        : 'خاموش (فقط محلی)'}
               </span>
             </Field>
 

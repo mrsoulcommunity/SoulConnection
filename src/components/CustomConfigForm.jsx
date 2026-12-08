@@ -148,6 +148,13 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
   const showHeaderType = network === 'tcp' || network === 'kcp';
   const realityAllowed = protocol !== 'vmess' && REALITY_NETWORKS.has(network);
   const securityOptions = realityAllowed ? SECURITIES : SECURITIES.filter((s) => s.value !== 'reality');
+  const portNum = Number(fields.port);
+  const hasRequired = Boolean(
+    fields.address.trim()
+    && Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535
+    && (!isVmessOrVless || fields.uuid.trim())
+    && (!isTrojanOrSs || fields.password.trim())
+  );
 
   function validateClientSide() {
     if (!fields.address.trim()) return 'آدرس سرور را وارد کن';
@@ -194,7 +201,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
           />
         </Field>
         <Field label="نام (اختیاری)">
-          <input className="mono" value={fields.name} placeholder="نام دلخواه برای این سرور" onChange={(e) => set({ name: e.target.value })} />
+          <input value={fields.name} placeholder="نام دلخواه برای این سرور" onChange={(e) => set({ name: e.target.value })} />
         </Field>
       </Group>
 
@@ -368,7 +375,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
 
       <div className="row custom-config-foot">
         <button className="btn" onClick={onCancel}>انصراف</button>
-        <button className="btn primary" onClick={handleSubmit} disabled={loading}>
+        <button className="btn primary" onClick={handleSubmit} disabled={loading || !hasRequired}>
           {loading ? 'در حال افزودن…' : 'افزودن کانفیگ'}
         </button>
       </div>

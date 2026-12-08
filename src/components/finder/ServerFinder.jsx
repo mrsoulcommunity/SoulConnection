@@ -5,41 +5,13 @@ import useDialogChrome from '../../hooks/useDialogChrome.js';
 import * as engine from '../../finder/testEngine.js';
 import { countryOf } from '../../utils/geo.js';
 import { menuAnchor } from '../../utils/menuAnchor.js';
-import { PRIORITIES, priorityByKey, healthScore, extractMetrics, recommend } from '../../utils/score.js';
+import { normalizeSearch } from '../../utils/searchText.mjs';
+import { healthScore, extractMetrics, recommend } from '../../utils/score.js';
 import { MODES, loadPrefs, savePrefs, loadRecent, saveRecent } from './finderShared.js';
 import FinderToolbar from './FinderToolbar.jsx';
-import FinderTestBar from './FinderTestBar.jsx';
 import FinderCard from './FinderCard.jsx';
 import VirtualCards, { VIRTUALIZE_ABOVE, rowStride } from '../VirtualCards.jsx';
 import TestDashboard from './TestDashboard.jsx';
-
-// ---- The Smart Server Finder ----
-//
-// A command-palette-style overlay (Ctrl+K) over the whole config library:
-// search and facet filters on top, a test launcher in the middle, result
-// cards below, and a live dashboard view while a batch runs. The test batches
-// themselves live in src/finder/testEngine.js -- a module store outside React
-// -- so closing this overlay never stops a running batch, and reopening it
-// mid-batch lands straight on the live dashboard.
-//
-// Decisions worth knowing before editing:
-//
-//   selection is an id, not an index    while a batch runs the list re-sorts
-//     itself under the keyboard (scores arrive and reorder it). An index kept
-//     "selected" pointing at whatever happened to slide into that slot; the
-//     id keeps it on the server the user actually chose.
-//   one keyboard surface               every key the finder answers is in the
-//     single window listener below, layered: context menu first, then the
-//     dashboard view, then the list. That ordering is what Esc "one layer at
-//     a time" falls out of, with no stopPropagation tricks.
-//   dialog semantics                   the overlay is a real dialog: focus is
-//     trapped inside (Tab cycles), returned to the opener on close, and
-//     `modalOpen` is raised through the same counter every other dialog uses
-//     so the app's global shortcuts stay out while the finder owns the screen.
-//   prefs persist                      mode / priority / sort survive a
-//     close/reopen (localStorage soul.finder.prefs.v1). Filters deliberately
-//     do not: a stale country filter that hides everything looks exactly like
-//     a broken finder.
 
 export default function ServerFinder({ profiles, subscriptions, activeProfileId, connectionState, onClose, onConnect, onToggleFavorite }) {
   const t = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
@@ -57,20 +29,11 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   const [priority, setPriority] = useState(prefsRef.current.priority);
   const [selectedId, setSelectedId] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
-  const [logOpen, setLogOpen] = useState(false);
-  // Reopening the finder mid-batch lands straight on the live dashboard.
   const [view, setView] = useState(() => (engine.getSnapshot().status !== 'idle' ? 'dash' : 'list'));
-  const [ctxMenu, setCtxMenu] = useState(null); // {x, y, profile}
+  const [ctxMenu, setCtxMenu] = useState(null);
   const searchRef = useRef(null);
   const listRef = useRef(null);
-  const logRef = useRef(null);
 
-  // The modal flag, focus return, and the Tab trap -- shared with every other
-  // dialog in the app. `escape: false` because the finder answers Escape in its
-  // own layered window listener below (context menu, then dashboard, then the
-  // list), which has to see the key even when focus is nowhere inside the box.
-  // `refocusKey` re-seeds focus when the view flips, since the dashboard has no
-  // autoFocus field of its own.
   const { boxRef: dialogRef, onKeyDown: handleTrapKeyDown, backdropProps } = useDialogChrome({
     onClose,
     escape: false,
@@ -88,7 +51,6 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     engine.setProfileNames(Object.fromEntries(profiles.map((p) => [p.id, p.name || p.address])));
   }, [profiles]);
 
-  // The distinct values that exist in the data drive the filter UI.
   const facets = useMemo(() => {
     const protocols = new Map();
     const countries = new Map();
@@ -110,7 +72,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   }, [profiles]);
 
   const filtered = useMemo(() => {
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = normalizeSearch(query).split(' ').filter(Boolean);
     let list = profiles.filter((p) => {
       if (chips.fav && !p.favorite) return false;
       if (chips.tested && t.results[p.id]?.status !== 'ok') return false;
@@ -122,8 +84,8 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
       if (adv.country && geo?.iso !== adv.country) return false;
       if (tokens.length) {
         const sub = subsById[p.subId];
-        const hay = [p.name, p.address, p.protocol, p.network, p.security, sub?.name, geo?.label, geo?.iso]
-          .filter(Boolean).join(' ').toLowerCase();
+        const hay = normalizeSearch([p.name, p.address, p.protocol, p.network, p.security, sub?.name, geo?.label, geo?.iso]
+          .filter(Boolean).join(' '));
         if (!tokens.every((tk) => hay.includes(tk))) return false;
       }
       return true;
@@ -160,16 +122,12 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     const v = q.trim();
     if (!v) return;
     setRecent((r) => {
-      const next = [v, ...r.filter((x) => x !== v)].slice(0, 8);
+      const next = [v, ...r.filter((x) => x !== v)].slice(0, 6);
       saveRecent(next);
       return next;
     });
   }, []);
 
-  // Stable (id-taking) handlers so FinderCard's React.memo isn't defeated by
-  // a fresh closure every render -- critical since `t.results` (and therefore
-  // this whole component) can re-render up to once per animation frame while
-  // a test batch is running.
   const handleCardExpand = useCallback((id) => {
     setExpandedId((cur) => (cur === id ? null : id));
   }, []);
@@ -182,9 +140,6 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     setSelectedId(profile.id);
     setCtxMenu({ ...menuAnchor(e), profile });
   }, []);
-  // A single-server retest stays in the list view: the card itself narrates
-  // its phases, and yanking the user to the dashboard for one server made the
-  // quick "test just this one again" gesture feel like starting over.
   const handleRetest = useCallback((id, m) => {
     if (engine.getSnapshot().status !== 'idle') return;
     engine.testOne(id, m || mode);
@@ -207,14 +162,6 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     [filtered, t.results]
   );
 
-  // Move the keyboard selection and keep it on screen.
-  //
-  // Index-into-`children` addressing is gone: past VIRTUALIZE_ABOVE servers the
-  // listbox holds only the visible slice plus two spacers, so `children[next]`
-  // is either the wrong card or a spacer. The row is found by its own id
-  // instead -- and when it is not mounted at all, there is nothing to call
-  // scrollIntoView on, so the scroller is moved arithmetically to where the row
-  // will be. The window then recomputes on that scroll and the row appears.
   const moveSelection = useCallback((delta, absolute) => {
     if (!filtered.length) return;
     const cur = selIdx < 0 ? (delta > 0 ? -1 : filtered.length) : selIdx;
@@ -233,14 +180,11 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     }
     const stride = rowStride(scroller, '.fcard');
     const top = next * stride;
-    // Land the row a little inside the edge it is entering from, so the
-    // selection never sits flush against the boundary with nothing after it.
     scroller.scrollTop = delta < 0 || (absolute != null && next < cur)
       ? Math.max(0, top - stride)
       : Math.max(0, top - scroller.clientHeight + stride * 2);
   }, [filtered, selIdx]);
 
-  // The one keyboard surface -- see the header note on layering.
   useEffect(() => {
     const onKey = (e) => {
       const inField = /INPUT|TEXTAREA|SELECT/.test(e.target.tagName);
@@ -249,8 +193,6 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
         return;
       }
       if (view === 'dash') {
-        // The dashboard is its own workspace: Esc returns to the list,
-        // Space toggles pause while a batch is running.
         if (e.key === 'Escape') setView('list');
         else if (e.key === ' ' && !inField) {
           e.preventDefault();
@@ -297,16 +239,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     return () => window.removeEventListener('keydown', onKey);
   }, [filtered, selIdx, query, onClose, onConnect, onToggleFavorite, commitRecent, view, ctxMenu, moveSelection, handleCardExpand, handleRetest]);
 
-  // Live log autoscroll.
-  useEffect(() => {
-    if (logOpen && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [t.logs.length, logOpen]);
-
   const handleSearchFocus = useCallback(() => setSearchFocused(true), []);
-  // Deferred so a mousedown on a recent-search chip lands before the row is
-  // torn down. Tracked and cleared on unmount: closing the finder while the
-  // search box has focus used to leave this timer running against a component
-  // that no longer exists.
   const blurTimerRef = useRef(null);
   const handleSearchBlur = useCallback(() => {
     if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
@@ -320,13 +253,8 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   const handlePickRecent = useCallback((r) => setQuery(r), []);
   const handleClearRecent = useCallback(() => { setRecent([]); saveRecent([]); }, []);
   const handleToggleAdv = useCallback(() => setAdvOpen((v) => !v), []);
-  const handleToggleLog = useCallback(() => setLogOpen((v) => !v), []);
   const handleOpenDash = useCallback(() => setView('dash'), []);
 
-  // One renderer for both the plain and the windowed path, so a change to a
-  // card can never apply to only one of them. Every handler it closes over is
-  // already identity-stable, which is what keeps FinderCard's memo effective
-  // while a batch is emitting up to once per animation frame.
   const renderFinderCard = useCallback((p) => (
     <FinderCard
       key={p.id}
@@ -353,7 +281,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   ]);
 
   const eta = engine.etaMs();
-  const progress = t.total ? Math.round((t.done / t.total) * 100) : 0;
+  const recLive = recommendation?.profile.id === activeProfileId && connectionState === 'connected';
 
   const ctxItems = ctxMenu ? [
     { icon: 'power', label: 'اتصال', onClick: () => { commitRecent(query); onConnect(ctxMenu.profile.id); } },
@@ -380,10 +308,10 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     <div className="finder-overlay" {...backdropProps}>
       <div
         ref={dialogRef}
-        className={`finder ${view === 'dash' ? 'dash-mode' : ''}`}
+        className={`finder sf ${view === 'dash' ? 'dash-mode' : ''}`}
         role="dialog"
         aria-modal="true"
-        aria-label={view === 'dash' ? 'داشبورد تست سرورها' : 'سرور یاب هوشمند'}
+        aria-label={view === 'dash' ? 'نتایج و وضعیت تست' : 'سرور یاب هوشمند'}
         tabIndex={-1}
         onKeyDown={handleTrapKeyDown}
       >
@@ -416,6 +344,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
               onPickRecent={handlePickRecent}
               onClearRecent={handleClearRecent}
               profilesCount={profiles.length}
+              filteredCount={filtered.length}
               chips={chips}
               onChipsChange={setChips}
               facets={facets}
@@ -426,46 +355,38 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
               onAdvChange={setAdv}
               sortBy={sortBy}
               onSortChange={setSortBy}
-              onClose={onClose}
-            />
-
-            <FinderTestBar
               t={t}
               running={running}
               mode={mode}
               onModeChange={setMode}
               priority={priority}
               onPriorityChange={setPriority}
-              filteredCount={filtered.length}
               onStart={startBatch}
               eta={eta}
-              progress={progress}
-              logOpen={logOpen}
-              onToggleLog={handleToggleLog}
               onOpenDash={handleOpenDash}
+              onClose={onClose}
             />
 
             {recommendation && !running && testedCount > 0 && (
-              <div className="rec-banner">
-                <div className="rec-icon"><Icon name={priorityByKey(priority).icon} size={16} /></div>
-                <div className="rec-text">
-                  <span className="rec-title">
-                    پیشنهاد برای «{priorityByKey(priority).label}»: {recommendation.profile.name || recommendation.profile.address}
-                  </span>
-                  <span className="rec-sub">امتیاز سلامت {recommendation.score} از 100 · بر پایه‌ی {testedCount} سرور تست‌شده</span>
-                </div>
+              <div className="sf-rec">
+                <span className="sf-rec-badge">پیشنهاد برتر</span>
+                <span className="sf-rec-name">
+                  <bdi dir="auto">{recommendation.profile.name || recommendation.profile.address}</bdi>
+                </span>
+                <span className="sf-rec-score">امتیاز <bdi className="mono" dir="ltr">{recommendation.score}</bdi></span>
                 <button
+                  type="button"
                   className="btn primary mini"
-                  disabled={recommendation.profile.id === activeProfileId && connectionState === 'connected'}
+                  disabled={recLive}
                   onClick={() => handleCardConnect(recommendation.profile.id)}
                 >
-                  اتصال
+                  {recLive ? 'متصل' : 'اتصال'}
                 </button>
               </div>
             )}
 
             <div
-              className="finder-body"
+              className="sf-list"
               ref={listRef}
               role="listbox"
               aria-label="نتایج جست‌وجوی سرور"
@@ -473,16 +394,17 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
             >
               {profiles.length === 0 ? (
                 <div className="empty-state">
-                  <div className="empty-glyph"><Icon name="signal" size={30} strokeWidth={2.25} /></div>
+                  <div className="empty-glyph"><Icon name="signal" size={28} strokeWidth={2.25} /></div>
                   <h3>هنوز کانفیگی نداری</h3>
                   <p>اول از پنل اصلی یک کانفیگ یا ساب‌اسکریپشن اضافه کن.</p>
                 </div>
               ) : filtered.length === 0 ? (
                 <div className="empty-state">
-                  <div className="empty-glyph"><Icon name="search" size={28} strokeWidth={2.25} /></div>
+                  <div className="empty-glyph"><Icon name="search" size={26} strokeWidth={2.25} /></div>
                   <h3>چیزی پیدا نشد</h3>
-                  <p>عبارت دیگری امتحان کن یا فیلترها را کم کن.</p>
+                  <p>عبارت دیگری امتحان کن یا فیلترها را پاک کن.</p>
                   <button
+                    type="button"
                     className="btn empty-cta"
                     onClick={() => {
                       setQuery('');
@@ -490,13 +412,10 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
                       setAdv({ sub: '', country: '', network: '', security: '' });
                     }}
                   >
-                    پاک کردن همه‌ی فیلترها
+                    پاک کردن فیلترها
                   </button>
                 </div>
               ) : filtered.length > VIRTUALIZE_ABOVE ? (
-                // `hostMode="scroller"`: the listbox IS the row column, and its
-                // children are the role="option" cards. Wrapping them would
-                // break that relationship, so the spacers become siblings.
                 <VirtualCards
                   items={filtered}
                   scrollRef={listRef}
@@ -509,28 +428,19 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
               )}
             </div>
 
-            {logOpen && (
-              <div className="live-log mono" ref={logRef}>
-                {t.logs.slice(-60).map((l, i) => (
-                  <div key={i} className={`log-line tone-${l.tone}`}>
-                    <span className="log-t">{new Date(l.t).toLocaleTimeString('fa-IR-u-nu-latn')}</span>
-                    {l.msg}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="finder-foot">
-              <span><kbd>↑↓</kbd> حرکت</span>
-              <span><kbd>Enter</kbd> اتصال</span>
-              <span><kbd>Space</kbd> جزئیات</span>
-              <span><kbd>F</kbd> موردعلاقه</span>
-              <span><kbd>T</kbd> تست</span>
-              <span><kbd>/</kbd> جست‌وجو</span>
+            <footer className="sf-foot">
+              <span className="sf-foot-hints">
+                <span><kbd>↑↓</kbd> حرکت</span>
+                <span><kbd>Enter</kbd> اتصال</span>
+                <span><kbd>Space</kbd> جزئیات</span>
+                <span><kbd>Esc</kbd> بستن</span>
+              </span>
               {testedCount > 0 && !running && (
-                <button className="foot-clear" onClick={engine.clearResults}>پاک کردن نتایج</button>
+                <button type="button" className="sf-foot-clear" onClick={engine.clearResults}>
+                  پاک‌کردن نتایج
+                </button>
               )}
-            </div>
+            </footer>
           </>
         )}
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId } from 'react';
 import Icon from './Icon.jsx';
 import SelectMenu from './SelectMenu.jsx';
 import { Section } from './settingsPrimitives.jsx';
@@ -71,13 +71,6 @@ export default function ShieldPanel({ shield, mode, progress, onTune, onCancel, 
   const modeHintId = `${modeId}-hint`;
   const manualId = useId();
   const manualHintId = `${manualId}-hint`;
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!progress?.running) return undefined;
-    const t = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(t);
-  }, [progress?.running]);
-  void now;
 
   const activeMode = mode || shield?.mode || 'auto';
   const running = !!(progress?.running || shield?.running);

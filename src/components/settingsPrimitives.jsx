@@ -280,6 +280,7 @@ export function BypassField({ value, onCommit }) {
       </div>
       <textarea
         className="mono bypass-textarea"
+        dir="ltr"
         id={id}
         aria-describedby={hintId}
         value={draft}

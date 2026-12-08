@@ -36,16 +36,21 @@ export default function AddModal({ onClose, onAddLink, onAddSubscription, onAddC
       </div>
       <p className="hint">
         {tab === 'custom'
-          ? 'تمام تنظیمات کانفیگ را به‌صورت دستی وارد کن.'
-          : (
-            // Each scheme is isolated: left bare, the bidi algorithm moved the
-            // "://" and the commas to the wrong ends.
-            <>
-              یک یا چند لینک <bdi dir="ltr">vmess://</bdi>، <bdi dir="ltr">vless://</bdi>،{' '}
-              <bdi dir="ltr">trojan://</bdi> یا <bdi dir="ltr">ss://</bdi> (پشت‌سرهم یا در چند خط) یا یک
-              آدرس ساب‌اسکریپشن وارد کن.
-            </>
-          )}
+          ? 'تمام تنظیمات سرور را به‌صورت دستی وارد کن.'
+          : tab === 'sub'
+            ? (
+              <>
+                آدرس لینک ساب‌اسکریپشن (<bdi dir="ltr">https://...</bdi>) را وارد کن تا سرورها خودکار دریافت شوند.
+              </>
+            )
+            : (
+              // Each scheme is isolated: left bare, the bidi algorithm moved the
+              // "://" and the commas to the wrong ends.
+              <>
+                یک یا چند لینک <bdi dir="ltr">vmess://</bdi>، <bdi dir="ltr">vless://</bdi>،{' '}
+                <bdi dir="ltr">trojan://</bdi> یا <bdi dir="ltr">ss://</bdi> (پشت‌سرهم یا در چند خط) وارد کن.
+              </>
+            )}
       </p>
 
       <div className="tabs" role="tablist">
@@ -53,7 +58,7 @@ export default function AddModal({ onClose, onAddLink, onAddSubscription, onAddC
           className={`tab ${tab === 'link' ? 'active' : ''}`}
           role="tab"
           aria-selected={tab === 'link'}
-          onClick={() => setTab('link')}
+          onClick={() => { setTab('link'); setError(''); }}
         >
           لینک
         </button>
@@ -61,7 +66,7 @@ export default function AddModal({ onClose, onAddLink, onAddSubscription, onAddC
           className={`tab ${tab === 'sub' ? 'active' : ''}`}
           role="tab"
           aria-selected={tab === 'sub'}
-          onClick={() => setTab('sub')}
+          onClick={() => { setTab('sub'); setError(''); }}
         >
           ساب‌اسکریپشن
         </button>
@@ -69,7 +74,7 @@ export default function AddModal({ onClose, onAddLink, onAddSubscription, onAddC
           className={`tab ${tab === 'custom' ? 'active' : ''}`}
           role="tab"
           aria-selected={tab === 'custom'}
-          onClick={() => setTab('custom')}
+          onClick={() => { setTab('custom'); setError(''); }}
         >
           دستی
         </button>

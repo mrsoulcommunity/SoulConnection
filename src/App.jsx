@@ -287,7 +287,7 @@ export default function App() {
           </header>
 
           {tab === 'servers' ? (
-            <>
+            <div className="connect-pane">
               <ConnectHero
                 phase={connection.heroPhase}
                 connectionMode={connectionMode}
@@ -301,6 +301,7 @@ export default function App() {
                   the idle screen stays exactly as it was. */}
               <TunnelStatus
                 connectionState={connectionState}
+                connectionMode={connectionMode}
                 activeProfile={activeProfile}
                 systemProxy={systemProxy}
                 onToast={showToast}
@@ -309,7 +310,7 @@ export default function App() {
                   disconnected, exactly like TunnelStatus above it, so the idle
                   screen is untouched. */}
               <TrafficGraph connectionState={connectionState} />
-            </>
+            </div>
           ) : tab === 'insights' ? (
             <div className="settings-pane" key="insights">
               <UsageInsights
@@ -385,7 +386,7 @@ export default function App() {
             <div className="killswitch-banner" role="alert">
               <Icon name="shield" size={16} />
               <span className="killswitch-banner-text">
-                Kill Switch فعال است — تمام ترافیک اینترنت مسدود شده تا وقتی دوباره وصل شوی.
+                قابلیت <bdi dir="ltr">Kill Switch</bdi> فعال است — تمام ترافیک اینترنت مسدود شده تا وقتی دوباره وصل شوی.
               </span>
               <button className="btn danger killswitch-banner-btn" onClick={settingsActions.handleEmergencyDisableKillSwitch}>
                 غیرفعال‌سازی اضطراری
