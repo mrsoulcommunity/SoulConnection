@@ -204,7 +204,7 @@ export default function NetworkSettings({
         description="جلوگیری کامل از نشت ترافیک هنگام قطع‌شدن VPN"
       >
         <Toggle
-          label="Kill Switch"
+          label="فعال‌سازی Kill Switch"
           hint={killSwitchBlocking
             ? 'فعال — در حال حاضر تمام ترافیک اینترنت مسدود است چون تونل وصل نیست'
             : 'با قطع‌شدن ناگهانی اتصال، تغییر کانفیگ یا هر نوع افت اتصال، تمام ترافیک اینترنت سیستم مسدود می‌شود تا هیچ داده‌ای بیرون از تونل ارسال نشود؛ فعال‌سازی نیاز به دسترسی مدیر (UAC) دارد.'}
@@ -338,7 +338,7 @@ export default function NetworkSettings({
               آدرس، پورت و احراز هویت هر دو پروتکل (<bdi>SOCKS5</bdi> و <bdi>HTTP</bdi>) و لیست <bdi>bypass</bdi> به حالت پیش‌فرض برمی‌گردند
             </span>
           </div>
-          <button className="btn icon-inline-btn" disabled={portsLocked} onClick={() => setConfirmResetAll(true)}>
+          <button className="btn icon-inline-btn danger-ghost" disabled={portsLocked} onClick={() => setConfirmResetAll(true)}>
             <Icon name="trash" size={14} />
             بازنشانی همه
           </button>

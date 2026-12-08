@@ -116,7 +116,7 @@ export default function UpdatePanel({
       <div className="setting-row">
         <div className="setting-text">
           <span className="setting-label">Soul Connection</span>
-          <span className="setting-hint mono">نسخه {appInfo?.version || update?.currentVersion || '—'}</span>
+          <span className="setting-hint mono">نسخه <bdi dir="ltr">{appInfo?.version || update?.currentVersion || '—'}</bdi></span>
         </div>
         <button className="btn icon-inline-btn" onClick={onCheck} disabled={busy}>
           {status === 'checking'
@@ -126,6 +126,7 @@ export default function UpdatePanel({
         </button>
       </div>
 
+      {status !== 'idle' && (
       <div className={`up-state tone-${toneOf(status)}`}>
         <div className="up-state-head">
           <span className="up-state-glyph">
@@ -244,6 +245,7 @@ export default function UpdatePanel({
           </p>
         )}
       </div>
+      )}
 
       <div className="setting-row">
         <div className="setting-text">

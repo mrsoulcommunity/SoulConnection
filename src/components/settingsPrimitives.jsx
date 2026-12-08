@@ -35,9 +35,12 @@ import { normalizeSearch } from '../utils/searchText.mjs';
 const SettingsFilterContext = createContext({ query: '', category: 'all', report: () => {} });
 const CategoryContext = createContext('all');
 
-export function CategoryGroup({ category, children }) {
+export function CategoryGroup({ category, label, children }) {
+  const { query, category: activeCategory } = useContext(SettingsFilterContext);
+  const showLabel = label && !normalizeSearch(query) && activeCategory === 'all';
   return (
     <CategoryContext.Provider value={category}>
+      {showLabel && <div className="settings-group-label">{label}</div>}
       {children}
     </CategoryContext.Provider>
   );
@@ -136,14 +139,14 @@ export function Section({ title, icon, description, category: propCategory, chil
 // the button from the label's own id fixes the first; making the row a plain
 // clickable div fixes the second, without either of them needing a hidden
 // checkbox and a second set of CSS states.
-export function Toggle({ checked, onChange, label, hint, disabled }) {
+export function Toggle({ checked, onChange, label, hint, disabled, child }) {
   const id = useId();
   const labelId = `${id}-label`;
   const hintId = `${id}-hint`;
 
   return (
     <div
-      className={`setting-row toggle-row ${disabled ? 'disabled' : ''}`.trim()}
+      className={`setting-row toggle-row ${child ? 'child' : ''} ${disabled ? 'disabled' : ''}`.trim()}
       onClick={(e) => {
         // The switch handles its own click; anywhere else in the row counts.
         if (disabled || e.target.closest('.switch')) return;
@@ -173,11 +176,11 @@ export function Toggle({ checked, onChange, label, hint, disabled }) {
 // A labelled dropdown. The same row markup was being written out by hand at
 // every call site, which is how two of them ended up without a hint and one
 // without a disabled state.
-export function SelectField({ label, hint, value, options, onChange, disabled }) {
+export function SelectField({ label, hint, value, options, onChange, disabled, child }) {
   const id = useId();
   const hintId = `${id}-hint`;
   return (
-    <div className="setting-row">
+    <div className={`setting-row ${child ? 'child' : ''} ${disabled ? 'disabled' : ''}`.trim()}>
       <div className="setting-text">
         <label className="setting-label" htmlFor={id}>{label}</label>
         {hint && <span className="setting-hint" id={hintId}>{hint}</span>}

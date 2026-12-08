@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { formatBytes } from '../utils/format.js';
 import {
@@ -109,11 +109,19 @@ export default function SettingsView({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('general');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const viewRef = useRef(null);
   const totalUsage = (profiles || []).reduce((sum, p) => sum + (p.totalBytes || 0), 0);
   const usedProfiles = useMemo(
-    () => (profiles || []).filter((p) => p.totalBytes > 0),
+    () => (profiles || [])
+      .filter((p) => p.totalBytes > 0)
+      .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0)),
     [profiles]
   );
+
+  const handleCategoryChange = useCallback((nextCategory) => {
+    setCategory(nextCategory);
+    viewRef.current?.closest('.settings-pane')?.scrollTo({ top: 0 });
+  }, []);
 
   // Reported by the cards themselves as they decide whether they match, rather
   // than counted by scanning the DOM for them afterwards. The scan was always
@@ -131,19 +139,19 @@ export default function SettingsView({
   }, []);
 
   return (
-    <div className="settings-view">
+    <div className="settings-view" ref={viewRef}>
       <SettingsSearch
         query={query}
         onChange={setQuery}
         hits={counts.hits}
         total={counts.total}
         category={category}
-        onCategoryChange={setCategory}
+        onCategoryChange={handleCategoryChange}
       />
 
       <SettingsFilterProvider query={query} category={category} onCounts={handleCounts}>
         <div className="settings-cards">
-          <CategoryGroup category="general">
+          <CategoryGroup category="general" label="عمومی">
             <Section title="اتصال" icon="bolt" description="رفتار برنامه هنگام اجرا و اتصال">
               <Toggle
                 label="اجرای خودکار با ویندوز"
@@ -190,6 +198,7 @@ export default function SettingsView({
                 value={settings.reconnectAttempts ?? 5}
                 options={RECONNECT_ATTEMPTS}
                 disabled={!settings.autoReconnect}
+                child
                 onChange={(v) => onUpdate({ reconnectAttempts: Number(v) })}
               />
               <SelectField
@@ -198,6 +207,7 @@ export default function SettingsView({
                 value={settings.reconnectDelayMs ?? 2000}
                 options={RECONNECT_DELAYS}
                 disabled={!settings.autoReconnect}
+                child
                 onChange={(v) => onUpdate({ reconnectDelayMs: Number(v) })}
               />
             </Section>
@@ -213,18 +223,24 @@ export default function SettingsView({
                 label="وصل و قطع شدن"
                 hint="اتصال موفق، قطعی ناخواسته و تلاش‌های اتصال مجدد"
                 checked={settings.notifyConnection !== false}
+                disabled={settings.notifications === false}
+                child
                 onChange={(v) => onUpdate({ notifyConnection: v })}
               />
               <Toggle
                 label="تعویض خودکار سرور"
                 hint="وقتی سیستم جابه‌جایی خودکار، سرور را عوض می‌کند"
                 checked={settings.notifyFailover !== false}
+                disabled={settings.notifications === false}
+                child
                 onChange={(v) => onUpdate({ notifyFailover: v })}
               />
               <Toggle
                 label="به‌روزرسانی‌ها"
                 hint="انتشار نسخه‌ی جدید و به‌روزرسانی ساب‌اسکریپشن‌ها"
                 checked={settings.notifyUpdates !== false}
+                disabled={settings.notifications === false}
+                child
                 onChange={(v) => onUpdate({ notifyUpdates: v })}
               />
               {settings.notifications === false && (
@@ -257,7 +273,7 @@ export default function SettingsView({
             </Section>
           </CategoryGroup>
 
-          <CategoryGroup category="network">
+          <CategoryGroup category="network" label="شبکه و DNS">
             <NetworkSettings
               settings={settings}
               connectionState={connectionState}
@@ -272,7 +288,7 @@ export default function SettingsView({
             />
           </CategoryGroup>
 
-          <CategoryGroup category="stability">
+          <CategoryGroup category="stability" label="پایداری و سپر">
             <FailoverSettings
               settings={settings}
               health={health}
@@ -292,7 +308,7 @@ export default function SettingsView({
             />
           </CategoryGroup>
 
-          <CategoryGroup category="data">
+          <CategoryGroup category="data" label="داده و سیستم">
             <Section title="مصرف داده" icon="database" description="میزان ترافیک مصرفی هر سرور">
               <div className="setting-row">
                 <div className="setting-text">
@@ -300,7 +316,7 @@ export default function SettingsView({
                   <span className="setting-hint mono" dir="ltr">{formatBytes(totalUsage)}</span>
                 </div>
                 <button
-                  className="btn icon-inline-btn"
+                  className="btn icon-inline-btn danger-ghost"
                   onClick={onResetAllUsage}
                   disabled={!totalUsage}
                 >

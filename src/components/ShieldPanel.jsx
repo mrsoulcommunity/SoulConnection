@@ -118,6 +118,12 @@ export default function ShieldPanel({ shield, mode, progress, onTune, onCancel, 
           {!running && choice && activeMode === 'auto' && (
             <span className="sh-badge mono">{labelOf(active)}</span>
           )}
+          {!running && !results.length && (
+            <button className="btn primary icon-inline-btn" onClick={onTune} disabled={!applicable || activeMode === 'off'}>
+              <Icon name="radar" size={14} />
+              {choice ? 'سنجش دوباره' : 'همین حالا بسنج'}
+            </button>
+          )}
         </div>
 
         {running && (
@@ -139,25 +145,27 @@ export default function ShieldPanel({ shield, mode, progress, onTune, onCancel, 
           </div>
         )}
 
-        <div className="sh-actions">
-          {running ? (
-            <button className="btn icon-inline-btn" onClick={onCancel}>
-              <Icon name="close" size={14} />
-              توقف سنجش
-            </button>
-          ) : (
-            <button className="btn primary icon-inline-btn" onClick={onTune} disabled={!applicable || activeMode === 'off'}>
-              <Icon name="radar" size={14} />
-              {choice ? 'سنجش دوباره' : 'همین حالا بسنج'}
-            </button>
-          )}
-          {!running && choice && (
-            <button className="btn icon-inline-btn" onClick={onClear}>
-              <Icon name="trash" size={14} />
-              پاک کردن نتایج
-            </button>
-          )}
-        </div>
+        {(running || results.length > 0) && (
+          <div className="sh-actions">
+            {running ? (
+              <button className="btn icon-inline-btn" onClick={onCancel}>
+                <Icon name="close" size={14} />
+                توقف سنجش
+              </button>
+            ) : (
+              <button className="btn primary icon-inline-btn" onClick={onTune} disabled={!applicable || activeMode === 'off'}>
+                <Icon name="radar" size={14} />
+                {choice ? 'سنجش دوباره' : 'همین حالا بسنج'}
+              </button>
+            )}
+            {!running && choice && (
+              <button className="btn icon-inline-btn" onClick={onClear}>
+                <Icon name="trash" size={14} />
+                پاک کردن نتایج
+              </button>
+            )}
+          </div>
+        )}
 
         {!running && !choice && activeMode === 'auto' && applicable && (
           <p className="sh-note">

@@ -125,7 +125,7 @@ export default function FailoverSettings({ settings, health, failover, onUpdate 
 
         {settings.failoverEnabled && (
           <>
-            <div className="setting-row column">
+            <div className="setting-row column child">
               <div className="setting-text">
                 <span className="setting-label">حساسیت</span>
                 <span className="setting-hint">
@@ -153,11 +153,12 @@ export default function FailoverSettings({ settings, health, failover, onUpdate 
               label="پایش سرورهای پشتیبان"
               hint="سلامت سرورهای جایگزین در پس‌زمینه سنجیده می‌شود تا لحظه‌ی خرابی، بهترین گزینه از قبل معلوم باشد"
               checked={!!settings.backupMonitoring}
+              child
               onChange={(v) => onUpdate({ backupMonitoring: v })}
             />
 
             {backup.length > 0 && (
-              <div className="setting-row column">
+              <div className="setting-row column child">
                 <div className="setting-text">
                   <span className="setting-label">بهترین جایگزین‌های سنجیده‌شده</span>
                 </div>
