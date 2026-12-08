@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import Icon from './Icon.jsx';
 import { formatBytes } from '../utils/format.js';
 import {
-  Section, Toggle, SelectField, SettingsFilterProvider,
+  Section, Toggle, SelectField, SettingsFilterProvider, CategoryGroup,
 } from './settingsPrimitives.jsx';
 import NetworkSettings from './NetworkSettings.jsx';
 import FailoverSettings from './FailoverSettings.jsx';
@@ -12,9 +12,9 @@ import { ConfirmModal } from './ManageModals.jsx';
 
 const INTERVAL_OPTIONS = [
   { value: 0, label: 'خاموش' },
-  { value: 6 * 3600000, label: 'هر ۶ ساعت' },
-  { value: 12 * 3600000, label: 'هر ۱۲ ساعت' },
-  { value: 24 * 3600000, label: 'هر ۲۴ ساعت' },
+  { value: 6 * 3600000, label: 'هر 6 ساعت' },
+  { value: 12 * 3600000, label: 'هر 12 ساعت' },
+  { value: 24 * 3600000, label: 'هر 24 ساعت' },
 ];
 
 const LOG_LEVELS = [
@@ -24,45 +24,71 @@ const LOG_LEVELS = [
 ];
 
 const RECONNECT_ATTEMPTS = [
-  { value: 3, label: '۳ بار' },
-  { value: 5, label: '۵ بار (پیش‌فرض)' },
-  { value: 10, label: '۱۰ بار' },
-  { value: 20, label: '۲۰ بار' },
+  { value: 3, label: '3 بار' },
+  { value: 5, label: '5 بار (پیش‌فرض)' },
+  { value: 10, label: '10 بار' },
+  { value: 20, label: '20 بار' },
 ];
 
 // Kept short deliberately: every dropdown in Settings shares one width, and a
 // label longer than it would widen this one control and break the column.
 const RECONNECT_DELAYS = [
-  { value: 1000, label: '۱ ثانیه' },
-  { value: 2000, label: '۲ ثانیه (پیش‌فرض)' },
-  { value: 5000, label: '۵ ثانیه' },
+  { value: 1000, label: '1 ثانیه' },
+  { value: 2000, label: '2 ثانیه (پیش‌فرض)' },
+  { value: 5000, label: '5 ثانیه' },
+];
+
+const SETTINGS_CATEGORIES = [
+  { id: 'general', label: 'عمومی' },
+  { id: 'network', label: 'شبکه و DNS' },
+  { id: 'stability', label: 'پایداری و سپر' },
+  { id: 'data', label: 'داده و سیستم' },
+  { id: 'all', label: 'همه' },
 ];
 
 // The search box sits above everything and filters whole cards. Kept in the
 // header rather than inside the scroller so it stays reachable at any scroll
 // position -- a filter you have to scroll back up to reach is a filter nobody
 // uses twice.
-function SettingsSearch({ query, onChange, hits, total }) {
+function SettingsSearch({ query, onChange, hits, total, category, onCategoryChange }) {
   return (
-    <div className="settings-search">
-      <span className="settings-search-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
-      <input
-        className="settings-search-input"
-        type="search"
-        value={query}
-        placeholder="جست‌وجو در تنظیمات… (مثلاً: پورت، اعلان، DNS)"
-        onChange={(e) => onChange(e.target.value)}
-        aria-label="جست‌وجو در تنظیمات"
-      />
-      {query && (
-        <>
-          <span className={`settings-search-count ${hits ? '' : 'none'}`}>
-            {hits ? `${hits} از ${total} بخش` : 'چیزی پیدا نشد'}
-          </span>
-          <button aria-label="پاک کردن" className="icon-btn ghost settings-search-clear" title="پاک کردن" onClick={() => onChange('')}>
-            <Icon name="close" size={13} />
-          </button>
-        </>
+    <div className="settings-sticky-head">
+      <div className="settings-search">
+        <span className="settings-search-icon" aria-hidden="true"><Icon name="search" size={14} /></span>
+        <input
+          className="settings-search-input"
+          type="search"
+          value={query}
+          placeholder="جستجو در تنظیمات… (مثلاً: پورت، اعلان، DNS)"
+          onChange={(e) => onChange(e.target.value)}
+          aria-label="جستجو در تنظیمات"
+        />
+        {query && (
+          <>
+            <span className={`settings-search-count ${hits ? '' : 'none'}`}>
+              {hits ? `${hits} از ${total} بخش` : 'چیزی پیدا نشد'}
+            </span>
+            <button aria-label="پاک کردن" className="icon-btn ghost settings-search-clear" title="پاک کردن" onClick={() => onChange('')}>
+              <Icon name="close" size={13} />
+            </button>
+          </>
+        )}
+      </div>
+      {!query && (
+        <div className="settings-cats" role="tablist" aria-label="دسته‌بندی تنظیمات">
+          {SETTINGS_CATEGORIES.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={category === c.id}
+              className={`settings-cat ${category === c.id ? 'active' : ''}`}
+              onClick={() => onCategoryChange(c.id)}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -81,6 +107,7 @@ export default function SettingsView({
 }) {
   const portsLocked = connectionState !== 'disconnected';
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('general');
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const totalUsage = (profiles || []).reduce((sum, p) => sum + (p.totalBytes || 0), 0);
   const usedProfiles = useMemo(
@@ -88,20 +115,20 @@ export default function SettingsView({
     [profiles]
   );
 
-  // Counted from the DOM after the cards have filtered themselves, so the
-  // readout can never disagree with what is actually on screen. Deliberately
-  // not a remount-on-query (a `key`) -- that would throw away the tab, draft
-  // and log-feed state living inside the cards on every keystroke.
-  const cardsRef = useRef(null);
+  // Reported by the cards themselves as they decide whether they match, rather
+  // than counted by scanning the DOM for them afterwards. The scan was always
+  // one keystroke behind: hiding a card is the card's own state, so the pass
+  // that hides it does not re-render this component, and the effect doing the
+  // counting never ran against the DOM it was describing. See
+  // SettingsFilterProvider.
+  //
+  // Deliberately still not a remount-on-query (a `key`) -- that would throw
+  // away the tab, draft and log-feed state living inside the cards on every
+  // keystroke.
   const [counts, setCounts] = useState({ hits: 0, total: 0 });
-  useEffect(() => {
-    const node = cardsRef.current;
-    if (!node) return;
-    const cards = node.querySelectorAll('.settings-card');
-    const hits = [...cards].filter((c) => !c.hidden).length;
-    setCounts((prev) => (prev.hits === hits && prev.total === cards.length
-      ? prev : { hits, total: cards.length }));
-  });
+  const handleCounts = useCallback((next) => {
+    setCounts((prev) => (prev.hits === next.hits && prev.total === next.total ? prev : next));
+  }, []);
 
   return (
     <div className="settings-view">
@@ -110,260 +137,290 @@ export default function SettingsView({
         onChange={setQuery}
         hits={counts.hits}
         total={counts.total}
+        category={category}
+        onCategoryChange={setCategory}
       />
 
-      <SettingsFilterProvider query={query}>
-        <div className="settings-cards" ref={cardsRef}>
-          <Section title="اتصال" icon="bolt" description="رفتار برنامه هنگام اجرا و اتصال">
-            <Toggle
-              label="اجرای خودکار با ویندوز"
-              hint="Soul Connection هنگام ورود به ویندوز خودکار اجرا می‌شود"
-              checked={settings.launchOnStartup}
-              onChange={(v) => onUpdate({ launchOnStartup: v })}
-            />
-            <Toggle
-              label="اجرای پروکسی محلی هنگام شروع"
-              hint="به آخرین سرور فعال، خودکار وصل می‌شود؛ پروکسی سیستم را خودکار روشن نمی‌کند"
-              checked={settings.runLocalProxyOnStartup}
-              onChange={(v) => onUpdate({ runLocalProxyOnStartup: v })}
-            />
-            <Toggle
-              label="شروع به‌صورت کوچک‌شده"
-              hint="پنجره هنگام اجرا نمایش داده نمی‌شود"
-              checked={settings.startMinimized}
-              onChange={(v) => onUpdate({ startMinimized: v })}
-            />
-            <Toggle
-              label="کوچک‌شدن به Tray"
-              hint="با بستن پنجره، برنامه به‌جای خروج، مخفی می‌شود"
-              checked={settings.minimizeToTray}
-              onChange={(v) => onUpdate({ minimizeToTray: v })}
-            />
-            <Toggle
-              label="بازیابی نشست قبلی"
-              hint="آخرین تب، جست‌وجو، مرتب‌سازی و گروه‌های بازشده به همان حالت قبل برمی‌گردند"
-              checked={settings.restorePreviousSession}
-              onChange={(v) => onUpdate({ restorePreviousSession: v })}
-            />
-          </Section>
+      <SettingsFilterProvider query={query} category={category} onCounts={handleCounts}>
+        <div className="settings-cards">
+          <CategoryGroup category="general">
+            <Section title="اتصال" icon="bolt" description="رفتار برنامه هنگام اجرا و اتصال">
+              <Toggle
+                label="اجرای خودکار با ویندوز"
+                hint="Soul Connection هنگام ورود به ویندوز خودکار اجرا می‌شود"
+                checked={settings.launchOnStartup}
+                onChange={(v) => onUpdate({ launchOnStartup: v })}
+              />
+              <Toggle
+                label="اجرای پروکسی محلی هنگام شروع"
+                hint="به آخرین سرور فعال، خودکار وصل می‌شود؛ پروکسی سیستم را خودکار روشن نمی‌کند"
+                checked={settings.runLocalProxyOnStartup}
+                onChange={(v) => onUpdate({ runLocalProxyOnStartup: v })}
+              />
+              <Toggle
+                label="شروع به‌صورت کوچک‌شده"
+                hint="پنجره هنگام اجرا نمایش داده نمی‌شود"
+                checked={settings.startMinimized}
+                onChange={(v) => onUpdate({ startMinimized: v })}
+              />
+              <Toggle
+                label="کوچک‌شدن به Tray"
+                hint="با بستن پنجره، برنامه به‌جای خروج، مخفی می‌شود"
+                checked={settings.minimizeToTray}
+                onChange={(v) => onUpdate({ minimizeToTray: v })}
+              />
+              <Toggle
+                label="بازیابی نشست قبلی"
+                hint="آخرین تب، جستجو، مرتب‌سازی و گروه‌های بازشده به همان حالت قبل برمی‌گردند"
+                checked={settings.restorePreviousSession}
+                onChange={(v) => onUpdate({ restorePreviousSession: v })}
+              />
+            </Section>
 
-          <Section title="اتصال مجدد خودکار" icon="refresh" description="رفتار برنامه وقتی تونل ناخواسته قطع می‌شود">
-            <Toggle
-              label="اتصال مجدد خودکار"
-              hint="در صورت قطعی ناخواسته‌ی تونل، خودکار تلاش برای وصل‌شدن دوباره"
-              checked={settings.autoReconnect}
-              onChange={(v) => onUpdate({ autoReconnect: v })}
-            />
-            <SelectField
-              label="تعداد تلاش"
-              hint="بعد از این تعداد تلاش ناموفق، برنامه دست می‌کشد و خبر می‌دهد"
-              value={settings.reconnectAttempts ?? 5}
-              options={RECONNECT_ATTEMPTS}
-              disabled={!settings.autoReconnect}
-              onChange={(v) => onUpdate({ reconnectAttempts: Number(v) })}
-            />
-            <SelectField
-              label="فاصله‌ی بین تلاش‌ها"
-              hint="هر تلاش کمی بیشتر از قبلی صبر می‌کند؛ این عدد گام آن است — کمتر یعنی سریع‌تر، بیشتر یعنی صبورتر"
-              value={settings.reconnectDelayMs ?? 2000}
-              options={RECONNECT_DELAYS}
-              disabled={!settings.autoReconnect}
-              onChange={(v) => onUpdate({ reconnectDelayMs: Number(v) })}
-            />
-          </Section>
+            <Section title="اتصال مجدد خودکار" icon="refresh" description="رفتار برنامه وقتی تونل ناخواسته قطع می‌شود">
+              <Toggle
+                label="اتصال مجدد خودکار"
+                hint="در صورت قطعی ناخواسته‌ی تونل، خودکار تلاش برای وصل‌شدن دوباره"
+                checked={settings.autoReconnect}
+                onChange={(v) => onUpdate({ autoReconnect: v })}
+              />
+              <SelectField
+                label="تعداد تلاش"
+                hint="بعد از این تعداد تلاش ناموفق، برنامه دست می‌کشد و خبر می‌دهد"
+                value={settings.reconnectAttempts ?? 5}
+                options={RECONNECT_ATTEMPTS}
+                disabled={!settings.autoReconnect}
+                onChange={(v) => onUpdate({ reconnectAttempts: Number(v) })}
+              />
+              <SelectField
+                label="فاصله‌ی بین تلاش‌ها"
+                hint="هر تلاش کمی بیشتر از قبلی صبر می‌کند؛ این عدد گام آن است — کمتر یعنی سریع‌تر، بیشتر یعنی صبورتر"
+                value={settings.reconnectDelayMs ?? 2000}
+                options={RECONNECT_DELAYS}
+                disabled={!settings.autoReconnect}
+                onChange={(v) => onUpdate({ reconnectDelayMs: Number(v) })}
+              />
+            </Section>
 
-          <Section title="اعلان‌ها" icon="info" description="کدام رویدادها روی ویندوز اعلان نشان بدهند">
-            <Toggle
-              label="نمایش اعلان‌ها"
-              hint="با خاموش‌کردن این گزینه، هیچ اعلانی از برنامه نمایش داده نمی‌شود"
-              checked={settings.notifications !== false}
-              onChange={(v) => onUpdate({ notifications: v })}
-            />
-            <Toggle
-              label="وصل و قطع شدن"
-              hint="اتصال موفق، قطعی ناخواسته و تلاش‌های اتصال مجدد"
-              checked={settings.notifyConnection !== false}
-              onChange={(v) => onUpdate({ notifyConnection: v })}
-            />
-            <Toggle
-              label="تعویض خودکار سرور"
-              hint="وقتی سیستم جابه‌جایی خودکار، سرور را عوض می‌کند"
-              checked={settings.notifyFailover !== false}
-              onChange={(v) => onUpdate({ notifyFailover: v })}
-            />
-            <Toggle
-              label="به‌روزرسانی‌ها"
-              hint="انتشار نسخه‌ی جدید و به‌روزرسانی ساب‌اسکریپشن‌ها"
-              checked={settings.notifyUpdates !== false}
-              onChange={(v) => onUpdate({ notifyUpdates: v })}
-            />
-            {settings.notifications === false && (
+            <Section title="اعلان‌ها" icon="info" description="کدام رویدادها روی ویندوز اعلان نشان بدهند">
+              <Toggle
+                label="نمایش اعلان‌ها"
+                hint="با خاموش‌کردن این گزینه، هیچ اعلانی از برنامه نمایش داده نمی‌شود"
+                checked={settings.notifications !== false}
+                onChange={(v) => onUpdate({ notifications: v })}
+              />
+              <Toggle
+                label="وصل و قطع شدن"
+                hint="اتصال موفق، قطعی ناخواسته و تلاش‌های اتصال مجدد"
+                checked={settings.notifyConnection !== false}
+                onChange={(v) => onUpdate({ notifyConnection: v })}
+              />
+              <Toggle
+                label="تعویض خودکار سرور"
+                hint="وقتی سیستم جابه‌جایی خودکار، سرور را عوض می‌کند"
+                checked={settings.notifyFailover !== false}
+                onChange={(v) => onUpdate({ notifyFailover: v })}
+              />
+              <Toggle
+                label="به‌روزرسانی‌ها"
+                hint="انتشار نسخه‌ی جدید و به‌روزرسانی ساب‌اسکریپشن‌ها"
+                checked={settings.notifyUpdates !== false}
+                onChange={(v) => onUpdate({ notifyUpdates: v })}
+              />
+              {settings.notifications === false && (
+                <p className="setting-hint settings-note">
+                  هشدارهای مهم (مثل ناموفق‌بودن Kill Switch) هم نمایش داده نمی‌شوند.
+                </p>
+              )}
+            </Section>
+
+            <Section title="ظاهر و حرکت" icon="sliders" description="جلوه‌های حرکتی رابط کاربری">
+              <Toggle
+                label="کاهش جلوه‌های حرکتی"
+                hint="جلوه‌های محیطی (هاله‌ی دور دکمه، نور پس‌زمینه و درخشش‌های تکرارشونده) خاموش می‌شوند و بقیه‌ی انیمیشن‌ها خیلی کوتاه‌تر اجرا می‌شوند — برای سیستم‌های ضعیف‌تر"
+                checked={settings.reduceMotion === true}
+                onChange={(v) => onUpdate({ reduceMotion: v })}
+              />
               <p className="setting-hint settings-note">
-                هشدارهای مهم (مثل ناموفق‌بودن Kill Switch) هم نمایش داده نمی‌شوند.
+                اگر در خود ویندوز «نمایش انیمیشن‌ها» را خاموش کرده باشی، برنامه بدون نیاز به این کلید هم آن را رعایت می‌کند.
               </p>
-            )}
-          </Section>
+            </Section>
 
-          <Section title="ظاهر و حرکت" icon="sliders" description="جلوه‌های حرکتی رابط کاربری">
-            <Toggle
-              label="کاهش جلوه‌های حرکتی"
-              hint="جلوه‌های محیطی (هاله‌ی دور دکمه، نور پس‌زمینه و درخشش‌های تکرارشونده) خاموش می‌شوند و بقیه‌ی انیمیشن‌ها خیلی کوتاه‌تر اجرا می‌شوند — برای سیستم‌های ضعیف‌تر"
-              checked={settings.reduceMotion === true}
-              onChange={(v) => onUpdate({ reduceMotion: v })}
+            <Section title="ساب‌اسکریپشن" icon="refresh" description="به‌روزرسانی خودکار">
+              <SelectField
+                label="به‌روزرسانی خودکار ساب‌اسکریپشن‌ها"
+                hint="فهرست سرورها در این فاصله‌ها خودکار از منبع تازه گرفته می‌شود"
+                value={settings.subAutoUpdateInterval}
+                options={INTERVAL_OPTIONS}
+                onChange={(v) => onUpdate({ subAutoUpdateInterval: Number(v) })}
+              />
+            </Section>
+          </CategoryGroup>
+
+          <CategoryGroup category="network">
+            <NetworkSettings
+              settings={settings}
+              connectionState={connectionState}
+              systemProxy={systemProxy}
+              killSwitchBlocking={killSwitchBlocking}
+              onUpdate={onUpdate}
+              onUpdateChecked={onUpdateChecked}
+              onSystemProxySetDesired={onSystemProxySetDesired}
+              onSystemProxySync={onSystemProxySync}
+              onOpenProxyFolder={onOpenProxyFolder}
+              onResetNetworkDefaults={onResetNetworkDefaults}
             />
-            <p className="setting-hint settings-note">
-              اگر در خود ویندوز «نمایش انیمیشن‌ها» را خاموش کرده باشی، برنامه بدون نیاز به این کلید هم آن را رعایت می‌کند.
-            </p>
-          </Section>
+          </CategoryGroup>
 
-          <Section title="ساب‌اسکریپشن" icon="refresh" description="به‌روزرسانی خودکار">
-            <SelectField
-              label="به‌روزرسانی خودکار ساب‌اسکریپشن‌ها"
-              hint="فهرست سرورها در این فاصله‌ها خودکار از منبع تازه گرفته می‌شود"
-              value={settings.subAutoUpdateInterval}
-              options={INTERVAL_OPTIONS}
-              onChange={(v) => onUpdate({ subAutoUpdateInterval: Number(v) })}
+          <CategoryGroup category="stability">
+            <FailoverSettings
+              settings={settings}
+              health={health}
+              failover={failover}
+              onUpdate={onUpdate}
             />
-          </Section>
 
-          <NetworkSettings
-            settings={settings}
-            connectionState={connectionState}
-            systemProxy={systemProxy}
-            killSwitchBlocking={killSwitchBlocking}
-            onUpdate={onUpdate}
-            onUpdateChecked={onUpdateChecked}
-            onSystemProxySetDesired={onSystemProxySetDesired}
-            onSystemProxySync={onSystemProxySync}
-            onOpenProxyFolder={onOpenProxyFolder}
-            onResetNetworkDefaults={onResetNetworkDefaults}
-          />
+            <ShieldPanel
+              shield={shield}
+              mode={settings.shieldMode || 'auto'}
+              progress={shieldProgress}
+              onTune={onShieldTune}
+              onCancel={onShieldCancel}
+              onClear={onShieldClear}
+              onModeChange={(v) => onUpdate({ shieldMode: v })}
+              onManualKeyChange={onShieldManualKey}
+            />
+          </CategoryGroup>
 
-          <FailoverSettings
-            settings={settings}
-            health={health}
-            failover={failover}
-            onUpdate={onUpdate}
-          />
-
-          <Section title="مصرف داده" icon="database" description="میزان ترافیک مصرفی هر سرور">
-            <div className="setting-row">
-              <div className="setting-text">
-                <span className="setting-label">مجموع مصرف همه‌ی سرورها</span>
-                <span className="setting-hint mono" dir="ltr">{formatBytes(totalUsage)}</span>
-              </div>
-              <button
-                className="btn icon-inline-btn"
-                onClick={onResetAllUsage}
-                disabled={!totalUsage}
-              >
-                <Icon name="trash" size={14} />
-                پاک کردن
-              </button>
-            </div>
-            {usedProfiles.length === 0 && (
-              <p className="setting-hint settings-note">
-                هنوز از هیچ سروری ترافیکی عبور نکرده است.
-              </p>
-            )}
-            {usedProfiles.map((p) => (
-              <div className="setting-row" key={p.id}>
+          <CategoryGroup category="data">
+            <Section title="مصرف داده" icon="database" description="میزان ترافیک مصرفی هر سرور">
+              <div className="setting-row">
                 <div className="setting-text">
-                  <span className="setting-label">{p.name || p.address}</span>
-                  <span className="setting-hint mono" dir="ltr">{formatBytes(p.totalBytes)}</span>
+                  <span className="setting-label">مجموع مصرف همه‌ی سرورها</span>
+                  <span className="setting-hint mono" dir="ltr">{formatBytes(totalUsage)}</span>
                 </div>
-                <button aria-label="ریست این سرور" className="icon-btn" title="ریست این سرور" onClick={() => onResetUsage(p.id)}>
-                  <Icon name="refresh" size={14} />
+                <button
+                  className="btn icon-inline-btn"
+                  onClick={onResetAllUsage}
+                  disabled={!totalUsage}
+                >
+                  <Icon name="trash" size={14} />
+                  پاک کردن
                 </button>
               </div>
-            ))}
-          </Section>
+              {usedProfiles.length === 0 && (
+                <p className="setting-hint settings-note">
+                  هنوز از هیچ سروری ترافیکی عبور نکرده است.
+                </p>
+              )}
+              {usedProfiles.map((p) => (
+                <div className="setting-row" key={p.id}>
+                  <div className="setting-text">
+                    <span className="setting-label">{p.name || p.address}</span>
+                    <span className="setting-hint mono" dir="ltr">{formatBytes(p.totalBytes)}</span>
+                  </div>
+                  <button aria-label="ریست این سرور" className="icon-btn" title="ریست این سرور" onClick={() => onResetUsage(p.id)}>
+                    <Icon name="refresh" size={14} />
+                  </button>
+                </div>
+              ))}
+            </Section>
 
-          <Section title="پشتیبان‌گیری" icon="shield" description="ذخیره و بازیابی کانفیگ‌ها و تنظیمات">
-            <div className="setting-row">
-              <div className="setting-text">
-                <span className="setting-label">خروجی گرفتن از کانفیگ‌ها</span>
-                <span className="setting-hint">همه‌ی سرورها، ساب‌اسکریپشن‌ها و تنظیمات را در یک فایل JSON ذخیره کن</span>
-              </div>
-              <button className="btn icon-inline-btn" onClick={onExportBackup}>
-                <Icon name="arrowDown" size={14} />
-                خروجی
-              </button>
-            </div>
-            <div className="setting-row">
-              <div className="setting-text">
-                <span className="setting-label">بازیابی از فایل پشتیبان</span>
-                <span className="setting-hint error">کانفیگ‌های فعلی جایگزین می‌شوند</span>
-              </div>
-              <button className="btn icon-inline-btn" onClick={onImportBackup} disabled={portsLocked}>
-                <Icon name="arrowUp" size={14} />
-                بازیابی
-              </button>
-            </div>
-          </Section>
+            <Section title="تاریخچه‌ی نشست‌ها" icon="history" description="نگه‌داشتن سابقه‌ی اتصال‌ها برای گزارش مصرف">
+              <Toggle
+                label="ثبت تاریخچه‌ی نشست‌ها"
+                hint="بعد از بسته‌شدن هر اتصال، یک سطر ذخیره می‌شود: نام سرور، زمان، مدت و حجم مصرف‌شده. هیچ‌وقت از این دستگاه خارج نمی‌شود"
+                checked={settings.sessionHistoryEnabled !== false}
+                onChange={(v) => onUpdate({ sessionHistoryEnabled: v })}
+              />
+              <p className="setting-hint settings-note">
+                خاموش‌کردن این کلید، تاریخچه‌ی ذخیره‌شده را هم پاک می‌کند — گزارش کامل در صفحه‌ی «مصرف» است.
+              </p>
+            </Section>
 
-          <Section title="لاگ و عیب‌یابی" icon="sliders" description="سطح جزئیات لاگ Xray و محل فایل‌ها">
-            <SelectField
-              label="سطح لاگ Xray"
-              hint="هرچه جزئی‌تر، فایل لاگ سنگین‌تر؛ برای عیب‌یابی «دیباگ» را موقت روشن کن"
-              value={settings.xrayLogLevel}
-              options={LOG_LEVELS}
-              onChange={(v) => onUpdate({ xrayLogLevel: v })}
+            <Section title="پشتیبان‌گیری" icon="shield" description="ذخیره و بازیابی کانفیگ‌ها و تنظیمات">
+              <div className="setting-row">
+                <div className="setting-text">
+                  <span className="setting-label">خروجی گرفتن از کانفیگ‌ها</span>
+                  <span className="setting-hint">همه‌ی سرورها، ساب‌اسکریپشن‌ها و تنظیمات را در یک فایل JSON ذخیره کن</span>
+                </div>
+                <button className="btn icon-inline-btn" onClick={onExportBackup}>
+                  <Icon name="arrowDown" size={14} />
+                  خروجی
+                </button>
+              </div>
+              <div className="setting-row">
+                <div className="setting-text">
+                  <span className="setting-label">بازیابی از فایل پشتیبان</span>
+                  <span className="setting-hint warn">کانفیگ‌های فعلی جایگزین می‌شوند</span>
+                </div>
+                <button className="btn icon-inline-btn" onClick={onImportBackup} disabled={portsLocked}>
+                  <Icon name="arrowUp" size={14} />
+                  بازیابی
+                </button>
+              </div>
+            </Section>
+
+            <Section title="لاگ و عیب‌یابی" icon="sliders" description="سطح جزئیات لاگ Xray و محل فایل‌ها">
+              <SelectField
+                label="سطح لاگ Xray"
+                hint="هرچه جزئی‌تر، فایل لاگ سنگین‌تر؛ برای عیب‌یابی «دیباگ» را موقت روشن کن"
+                value={settings.xrayLogLevel}
+                options={LOG_LEVELS}
+                onChange={(v) => onUpdate({ xrayLogLevel: v })}
+              />
+              <div className="setting-row">
+                <div className="setting-text">
+                  <span className="setting-label">پوشه‌ی لاگ‌ها و کانفیگ فعال</span>
+                </div>
+                <button className="btn icon-inline-btn" onClick={onOpenLogsFolder}>
+                  <Icon name="folder" size={14} />
+                  باز کردن
+                </button>
+              </div>
+              <div className="setting-row">
+                <div className="setting-text">
+                  <span className="setting-label">بازگرداندن همه‌ی تنظیمات به پیش‌فرض</span>
+                  <span className="setting-hint">
+                    همه‌ی تنظیمات این صفحه به حالت اولیه برمی‌گردند. سرورها، ساب‌اسکریپشن‌ها و قوانین مسیریابی دست‌نخورده می‌مانند.
+                  </span>
+                </div>
+                <button
+                  className="btn icon-inline-btn danger-ghost"
+                  disabled={portsLocked}
+                  onClick={() => setConfirmResetAll(true)}
+                >
+                  <Icon name="refresh" size={14} />
+                  بازنشانی
+                </button>
+              </div>
+              {portsLocked && (
+                <p className="setting-hint settings-note">برای بازنشانی، اول قطع اتصال کن.</p>
+              )}
+            </Section>
+
+            <UpdatePanel
+              appInfo={appInfo}
+              update={updaterStatus}
+              mode={settings.autoUpdateMode || 'auto'}
+              onCheck={onCheckForUpdates}
+              onDownload={onDownloadUpdate}
+              onDownloadAndInstall={onDownloadAndInstall}
+              onInstallNow={onInstallUpdate}
+              onCancelDownload={onCancelUpdateDownload}
+              onCancelAuto={onCancelAutoInstall}
+              onOpenFolder={onOpenUpdateFolder}
+              onModeChange={(v) => onUpdate({ autoUpdateMode: v })}
             />
-            <div className="setting-row">
-              <div className="setting-text">
-                <span className="setting-label">پوشه‌ی لاگ‌ها و کانفیگ فعال</span>
-              </div>
-              <button className="btn icon-inline-btn" onClick={onOpenLogsFolder}>
-                <Icon name="folder" size={14} />
-                باز کردن
-              </button>
-            </div>
-            <div className="setting-row">
-              <div className="setting-text">
-                <span className="setting-label">بازگرداندن همه‌ی تنظیمات به پیش‌فرض</span>
-                <span className="setting-hint error">
-                  همه‌ی تنظیمات این صفحه به حالت اولیه برمی‌گردند. سرورها، ساب‌اسکریپشن‌ها و قوانین مسیریابی دست‌نخورده می‌مانند.
-                </span>
-              </div>
-              <button
-                className="btn icon-inline-btn danger"
-                disabled={portsLocked}
-                onClick={() => setConfirmResetAll(true)}
-              >
-                <Icon name="refresh" size={14} />
-                بازنشانی
-              </button>
-            </div>
-            {portsLocked && (
-              <p className="setting-hint settings-note">برای بازنشانی، اول قطع اتصال کن.</p>
-            )}
-          </Section>
+          </CategoryGroup>
 
-          <ShieldPanel
-            shield={shield}
-            mode={settings.shieldMode || 'auto'}
-            progress={shieldProgress}
-            onTune={onShieldTune}
-            onCancel={onShieldCancel}
-            onClear={onShieldClear}
-            onModeChange={(v) => onUpdate({ shieldMode: v })}
-            onManualKeyChange={onShieldManualKey}
-          />
-
-          <UpdatePanel
-            appInfo={appInfo}
-            update={updaterStatus}
-            mode={settings.autoUpdateMode || 'auto'}
-            onCheck={onCheckForUpdates}
-            onDownload={onDownloadUpdate}
-            onDownloadAndInstall={onDownloadAndInstall}
-            onInstallNow={onInstallUpdate}
-            onCancelDownload={onCancelUpdateDownload}
-            onCancelAuto={onCancelAutoInstall}
-            onOpenFolder={onOpenUpdateFolder}
-            onModeChange={(v) => onUpdate({ autoUpdateMode: v })}
-          />
+          {query.trim() && counts.total > 0 && counts.hits === 0 && (
+            <div className="list-empty">
+              <Icon name="search" size={22} />
+              <p>تنظیمی با «<bdi>{query.trim()}</bdi>» پیدا نشد</p>
+              <button className="btn" onClick={() => setQuery('')}>پاک‌کردن جستجو</button>
+            </div>
+          )}
         </div>
       </SettingsFilterProvider>
 

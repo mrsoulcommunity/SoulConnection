@@ -34,16 +34,17 @@ function progressText(progress, connectionState) {
 }
 
 function SoulPoolEntry({
-  enabled, count, connectionState, progress, activeSoulProfile, busy, cancelable,
+  enabled, connectionState, progress, activeSoulProfile, busy, cancelable,
   onSelect, onRefresh, refreshing,
 }) {
   const selecting = !!progress && ['fetching', 'probing', 'testing', 'connecting'].includes(progress.phase);
   const failed = progress?.phase === 'error' && progress.message;
   const live = enabled && connectionState === 'connected' && activeSoulProfile;
 
+  // Idle, the row says nothing under its title: the second line exists only to
+  // report a sweep, a failure, or the server a live tunnel landed on.
   const detail = progressText(progress, connectionState)
-    || (live ? `${activeSoulProfile.name}` : null)
-    || (count ? `${count} سرور — انتخاب خودکار بهترین` : 'انتخاب خودکار بهترین سرور');
+    || (live ? `${activeSoulProfile.name}` : null);
 
   return (
     <div className={`soul-entry ${enabled ? 'active' : ''} ${selecting ? 'working' : ''} ${failed ? 'failed' : ''}`}>
@@ -66,7 +67,7 @@ function SoulPoolEntry({
         </span>
         <span className="soul-entry-text">
           <span className="soul-entry-title">سرورهای سول کانکشن</span>
-          <span className="soul-entry-sub">{detail}</span>
+          {detail && <span className="soul-entry-sub">{detail}</span>}
         </span>
         {live && <span className="soul-entry-live" aria-label="متصل" />}
       </button>

@@ -94,6 +94,7 @@ export default function useConnection(main, showToast) {
   }, [busy, showToast]);
 
   const handleSelect = useCallback(async (id) => {
+    if (busy) return;
     // Picking a server by hand leaves pool mode. Main does the same on its
     // side when connecting, but this keeps the sidebar honest while idle.
     if (soulMode) {
@@ -113,7 +114,7 @@ export default function useConnection(main, showToast) {
     } else {
       set.setActiveProfileId(id);
     }
-  }, [connectionState, soulMode, set, showToast]);
+  }, [busy, connectionState, soulMode, set, showToast]);
 
   const handleSetMode = useCallback(async (mode) => {
     if (mode === main.connectionMode || connectionState !== 'disconnected') return;

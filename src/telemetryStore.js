@@ -21,10 +21,22 @@
 
 const listeners = new Set();
 
+// ---- how much of the past the rail remembers ----
+//
+// The traffic poll ticks once a second (TRAFFIC_POLL_MS in vpn/telemetry.cjs),
+// so sixty samples is the last minute. That is the window the live graph
+// draws, and it is kept HERE rather than in the component for the same reason
+// the numbers are: a component that accumulated its own history would start
+// empty every time it mounted, so switching to settings and back would erase a
+// minute of readings that the app never stopped receiving.
+export const HISTORY_CAPACITY = 60;
+
 // One immutable object, replaced (never mutated) on every change, so
 // useSyncExternalStore's identity check is the truth about whether anything
-// moved. Both fields are null whenever there is no tunnel to measure.
-let state = { traffic: null, latencyMs: null };
+// moved. `traffic` and `latencyMs` are null whenever there is no tunnel to
+// measure; `history` is empty then, and is always a fresh array so the same
+// identity check works for it too.
+let state = { traffic: null, latencyMs: null, history: [] };
 
 let attached = false;
 
@@ -46,7 +58,19 @@ function attach() {
   if (attached || typeof window === 'undefined' || !window.soul) return;
   attached = true;
   window.soul.onTrafficUpdate?.((traffic) => {
-    state = { ...state, traffic };
+    // Appended here, in the IPC handler, rather than inside the throttled
+    // emit: requestAnimationFrame does not tick while the window is hidden to
+    // tray, and a history that only grew on a frame would have a minute-long
+    // hole in it every time the user looked away. The renders are coalesced;
+    // the samples are not.
+    const sample = {
+      down: Math.max(0, traffic.downlinkSpeed || 0),
+      up: Math.max(0, traffic.uplinkSpeed || 0),
+    };
+    const history = state.history.length >= HISTORY_CAPACITY
+      ? [...state.history.slice(state.history.length - HISTORY_CAPACITY + 1), sample]
+      : [...state.history, sample];
+    state = { ...state, traffic, history };
     emitThrottled();
   });
   window.soul.onLatencyUpdate?.(({ ms }) => {
@@ -78,7 +102,7 @@ export function getSnapshot() {
 // concern, not a tidiness one. Flushed immediately rather than on the next
 // frame: disconnecting is a user action and the rail should answer it at once.
 export function resetTelemetry() {
-  if (state.traffic === null && state.latencyMs === null) return;
-  state = { traffic: null, latencyMs: null };
+  if (state.traffic === null && state.latencyMs === null && !state.history.length) return;
+  state = { traffic: null, latencyMs: null, history: [] };
   emit();
 }

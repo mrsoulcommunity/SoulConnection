@@ -112,10 +112,19 @@ function icmpPingStats(address, { count = 4, timeoutMs = 3000, signal } = {}) {
     }
     const onAbort = () => { try { proc.kill(); } catch { /* ignore */ } };
     if (signal) signal.addEventListener('abort', onAbort);
-    proc.stdout.on('data', (b) => { out += b.toString(); });
-    proc.on('error', () => resolve(null));
-    proc.on('close', () => {
+    // Watchdog for a ping.exe that never exits. Held so it can be cleared on a
+    // normal close: a finder batch runs this hundreds of times, and an
+    // uncleared 30-second timer per run keeps its whole closure -- including
+    // the ChildProcess handle -- reachable long after the test has answered.
+    let watchdog = null;
+    const cleanup = () => {
+      if (watchdog) { clearTimeout(watchdog); watchdog = null; }
       if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    proc.stdout.on('data', (b) => { out += b.toString(); });
+    proc.on('error', () => { cleanup(); resolve(null); });
+    proc.on('close', () => {
+      cleanup();
       const samples = [];
       for (const line of out.split(/\r?\n/)) {
         if (!/TTL=/i.test(line)) continue;
@@ -126,7 +135,10 @@ function icmpPingStats(address, { count = 4, timeoutMs = 3000, signal } = {}) {
       const loss = Math.round(((count - samples.length) / count) * 100);
       resolve({ method: 'icmp', samples, loss, ...stats(samples) });
     });
-    setTimeout(() => { try { proc.kill(); } catch { /* ignore */ } }, count * (timeoutMs + 1000) + 4000);
+    watchdog = setTimeout(() => {
+      watchdog = null;
+      try { proc.kill(); } catch { /* already gone */ }
+    }, count * (timeoutMs + 1000) + 4000);
   });
 }
 

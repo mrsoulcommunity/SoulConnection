@@ -157,26 +157,29 @@ export function ConfirmModal({ title, message, confirmLabel = 'حذف همیشگ
   );
 }
 
-export function SubscriptionDetailsModal({ sub, onClose }) {
+export function SubscriptionDetailsModal({ sub, onClose, onToast }) {
   const usageInfo = subUsageInfo(sub);
+  // Every other copy button in the app confirms; this one swallowed both the
+  // success and the failure, so a copy that silently did nothing (no clipboard
+  // permission, a focus-less window) was indistinguishable from one that worked.
+  const copyUrl = () => {
+    navigator.clipboard?.writeText(sub.url)
+      .then(() => onToast?.('لینک ساب‌اسکریپشن کپی شد'))
+      .catch(() => onToast?.('کپی ناموفق بود', 'error'));
+  };
   return (
     <ModalShell label="جزئیات ساب‌اسکریپشن" onClose={onClose}>
       <h3>جزئیات ساب‌اسکریپشن</h3>
       <div className="sub-url-row">
         <span className="sub-url mono">{sub.url}</span>
-        <button
-          aria-label="کپی آدرس"
-          className="icon-btn"
-          onClick={() => navigator.clipboard?.writeText(sub.url).catch(() => {})}
-          title="کپی آدرس"
-        >
+        <button aria-label="کپی آدرس" className="icon-btn" onClick={copyUrl} title="کپی آدرس">
           <Icon name="copy" size={13} />
         </button>
       </div>
       <div className="detail-grid compact">
         <Detail label="نام" value={sub.name || '—'} />
         <Detail label="تعداد کانفیگ" value={String(sub.configCount ?? 0)} />
-        <Detail label="ایجاد شده" value={sub.createdAt ? new Date(sub.createdAt).toLocaleDateString('fa-IR') : '—'} />
+        <Detail label="ایجاد شده" value={sub.createdAt ? new Date(sub.createdAt).toLocaleDateString('fa-IR-u-nu-latn') : '—'} />
         <Detail label="آخرین به‌روزرسانی" value={relativeTime(sub.lastUpdated)} />
         {usageInfo && (
           <>

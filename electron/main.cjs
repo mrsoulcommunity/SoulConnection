@@ -1,6 +1,7 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, Notification, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, shell, Notification, dialog, clipboard, screen } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 
 // Windows/Electron quirk: when launched from a UAC elevation prompt (portable
@@ -29,6 +30,8 @@ const { measurePing } = require('./lib/pingTest.cjs');
 const serverTest = require('./lib/serverTest.cjs');
 const { fetchText } = require('./lib/fetchText.cjs');
 const { JsonStore } = require('./lib/store.cjs');
+const { sanitizeBackup } = require('./lib/backup.cjs');
+const sessionLog = require('./lib/sessionLog.cjs');
 const { isElevated, relaunchElevated } = require('./lib/elevation.cjs');
 const { UpdateManager, MODES: UPDATE_MODES } = require('./lib/update/index.cjs');
 const { ShieldManager, MODES: SHIELD_MODES } = require('./lib/shield/index.cjs');
@@ -112,6 +115,15 @@ const DEFAULT_SETTINGS = {
   routingMode: 'proxy', // 'proxy' | 'direct' | 'smart'
   lanDirect: true,      // localhost / private networks never go through the tunnel
 
+  // ---- Session history ----
+  // Keeping a record of which server was used when is useful and is also,
+  // unavoidably, a log of the user's activity on their own machine. So it is
+  // a switch they own: turning it off stops the recording AND clears what has
+  // already been recorded, because a history that survives being turned off is
+  // not off. On by default, which is the honest default for a local-only log
+  // that never leaves the machine -- see lib/sessionLog.cjs.
+  sessionHistoryEnabled: true,
+
   // ---- Smart server selection & failover ----
   autoSelectBestServer: false,
   failoverEnabled: true,
@@ -145,6 +157,11 @@ const store = new JsonStore(path.join(userDataDir, 'profiles.json'), {
   systemProxyDesired: false,
   systemProxySaved: null,      // the user's own proxy config, parked while ours is active
   systemProxyKnownPorts: [],   // ports we have written, so leftovers stay recognisable
+  // One line per finished tunnel, newest first -- see lib/sessionLog.cjs. Its
+  // own key rather than a field in `settings` for the same reason routingRules
+  // has one: it is a growing collection, not a preference, and the settings
+  // whitelist has nothing useful to say about it.
+  sessionHistory: [],
 });
 
 // Migration: `systemProxyEnabled` used to be a single boolean conflating intent
@@ -241,8 +258,52 @@ function failoverCandidates(limit = MAX_FAILOVER_CANDIDATES) {
   return (group.length >= 2 ? group : profiles).slice(0, limit);
 }
 
+// Only ever hand the Windows shell a URL whose scheme we chose. `shell.open*`
+// will happily launch a registered protocol handler or a local executable path,
+// so an unchecked string here is a code-execution primitive, not a link.
+const EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+function openExternalSafely(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (!EXTERNAL_SCHEMES.has(parsed.protocol)) return;
+    shell.openExternal(parsed.toString());
+  } catch { /* not a URL at all -- nothing to open */ }
+}
+
 function sendToWindow(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+}
+
+// ---- the session log ----
+//
+// Called by the VPN core once per finished tunnel. Everything about WHAT a
+// valid entry is lives in lib/sessionLog.cjs (pure, tested); this is only the
+// storage and the user's permission to keep it.
+//
+// Read live, like every other setting consumed inside the core: turning
+// recording off takes effect on the next disconnect, with no restart.
+function recordSession(entry) {
+  if (!getSettings().sessionHistoryEnabled) return;
+  const current = store.get('sessionHistory', []);
+  const next = sessionLog.appendSession(current, entry);
+  // appendSession returns the SAME array when the entry was unrecordable, so
+  // a refused entry is not a store write.
+  if (next !== current) store.set('sessionHistory', next);
+}
+
+// The log plus the arithmetic over it, in one answer. Summarised here rather
+// than in the renderer so there is one implementation of "what a week adds up
+// to", and it is the tested one.
+const HISTORY_PAGE = 40;
+function historySnapshot() {
+  const sessions = sessionLog.sanitizeSessions(store.get('sessionHistory', []));
+  return {
+    enabled: !!getSettings().sessionHistoryEnabled,
+    // Only the page the screen shows. The summary is computed over all of
+    // them, so the totals are never a total of what happened to be displayed.
+    sessions: sessions.slice(0, HISTORY_PAGE),
+    summary: sessionLog.summarize(sessions),
+  };
 }
 
 // ---- The VPN core ----
@@ -274,6 +335,7 @@ const vpn = createVpnCore({
     sendSoulProgress({ phase: 'done', server: profile.name, ...metrics });
     return profile.id;
   },
+  recordSession: (entry) => recordSession(entry),
   notify: (title, body, category) => notify(title, body, category),
   emit: (channel, payload) => sendToWindow(channel, payload),
   log: (msg) => { if (process.env.SC_DEBUG) console.log(msg); },
@@ -422,12 +484,16 @@ function buildTrayMenu() {
 const APP_ICON_PATH = path.join(__dirname, 'assets', 'icon.ico');
 
 function createWindow() {
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(1040, Math.max(780, workArea.width - 40));
+  const height = Math.min(860, Math.max(640, workArea.height - 40));
+
   mainWindow = new BrowserWindow({
-    width: 880,
-    height: 880,
-    minWidth: 720,
-    minHeight: 720,
-    backgroundColor: '#0a0d13',
+    width,
+    height,
+    minWidth: 780,
+    minHeight: 640,
+    backgroundColor: '#0b0d12',
     autoHideMenuBar: true,
     icon: APP_ICON_PATH,
     frame: false, // fully custom title bar, drawn in the renderer
@@ -442,7 +508,6 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.setAspectRatio(1); // the UI is designed as a 1:1 square, restored on unmaximize/leave-fullscreen below
 
   // Belt-and-suspenders for the same elevated-launch DPI quirk noted above:
   // nudging the size by a pixel and immediately back forces Chromium to
@@ -474,12 +539,36 @@ function createWindow() {
   });
 
   const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
+  // loadFile() navigates to a file: URL, so this is what `will-navigate` below
+  // has to compare against -- the bare filesystem path never matches.
+  const indexUrl = pathToFileURL(indexPath).toString();
   mainWindow.loadFile(indexPath);
 
+  // ---- Navigation is a one-way door ----
+  //
+  // The renderer is sandboxed with contextIsolation on, but the preload's whole
+  // `window.soul` surface is attached to whatever document this webContents is
+  // showing. Anything that can move this window off the local bundle -- a
+  // stray anchor, a redirect, a link in text the user pasted -- would hand that
+  // surface to a page we did not write. Nothing in the app ever needs to
+  // navigate or open a window, so both are simply refused.
+  //
+  // openExternal is scheme-checked before it is handed to Windows: passing an
+  // arbitrary string to the shell is how a `file:` or a custom protocol handler
+  // becomes "click a config name, launch a program".
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    openExternalSafely(url);
     return { action: 'deny' };
   });
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    // A reload lands back on the same document, which is the only navigation
+    // the app ever performs. `startsWith` rather than equality so a reload
+    // carrying a query or a hash still counts as staying home.
+    if (url === indexUrl || url.startsWith(`${indexUrl}?`) || url.startsWith(`${indexUrl}#`)) return;
+    e.preventDefault();
+    openExternalSafely(url);
+  });
+  mainWindow.webContents.on('will-attach-webview', (e) => e.preventDefault());
 
   const sendWindowState = () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -489,12 +578,10 @@ function createWindow() {
       });
     }
   };
-  // Maximize/fullscreen fill the whole screen, so the 1:1 lock has to relax
-  // for that duration and snap back the moment the window is a normal square again.
-  mainWindow.on('maximize', () => { mainWindow.setAspectRatio(0); sendWindowState(); });
-  mainWindow.on('unmaximize', () => { mainWindow.setAspectRatio(1); sendWindowState(); });
-  mainWindow.on('enter-full-screen', () => { mainWindow.setAspectRatio(0); sendWindowState(); });
-  mainWindow.on('leave-full-screen', () => { mainWindow.setAspectRatio(1); sendWindowState(); });
+  mainWindow.on('maximize', sendWindowState);
+  mainWindow.on('unmaximize', sendWindowState);
+  mainWindow.on('enter-full-screen', sendWindowState);
+  mainWindow.on('leave-full-screen', sendWindowState);
   mainWindow.webContents.once('did-finish-load', sendWindowState);
 
   mainWindow.on('close', (e) => {
@@ -806,12 +893,51 @@ ipcMain.handle('profiles:delete', async (_e, id) => {
   return profiles;
 });
 
-ipcMain.handle('profiles:rename', (_e, { id, name }) => {
+// ---- Editing one profile, without editing it in place ----
+//
+// `store.get('profiles')` hands back the live array, so a handler that mutated
+// an entry and returned that same array gave the renderer a value that was
+// `Object.is`-identical to what it already had. React bails out of a setState
+// with an unchanged value, and the cards are React.memo'd on the profile
+// object -- which was also unchanged, because it had been edited in place. The
+// result: renaming a config, editing its link, starring it or clearing its
+// usage counter all persisted correctly and then did not appear on screen
+// until something unrelated forced a redraw.
+//
+// So every edit replaces: a new array, and a new object for the row that
+// changed. `profiles:resetAllUsage` already did exactly this; these are the
+// handlers that did not.
+function patchProfile(id, patch) {
   const profiles = store.get('profiles', []);
-  const p = profiles.find((x) => x.id === id);
-  if (p) p.name = name;
-  store.set('profiles', profiles);
-  return profiles;
+  let found = false;
+  const next = profiles.map((p) => {
+    if (p.id !== id) return p;
+    found = true;
+    return typeof patch === 'function' ? patch(p) : { ...p, ...patch };
+  });
+  if (!found) return profiles;
+  store.set('profiles', next);
+  return next;
+}
+
+// The same, for the subscription list -- renaming a group had the same problem.
+function patchSubscription(id, patch) {
+  const subs = store.get('subscriptions', []);
+  let found = false;
+  const next = subs.map((s) => {
+    if (s.id !== id) return s;
+    found = true;
+    return { ...s, ...patch };
+  });
+  if (!found) return null;
+  store.set('subscriptions', next);
+  return next;
+}
+
+ipcMain.handle('profiles:rename', (_e, { id, name }) => {
+  const clean = String(name || '').trim().slice(0, 120);
+  if (!clean) throw new Error('نام نمی‌تواند خالی باشد');
+  return patchProfile(id, { name: clean });
 });
 
 ipcMain.handle('profiles:update', (_e, { id, link }) => {
@@ -820,19 +946,19 @@ ipcMain.handle('profiles:update', (_e, { id, link }) => {
   if (id === store.get('activeProfileId') && vpn.state !== 'disconnected') {
     throw new Error('اول باید قطع اتصال کنی');
   }
-  const profiles = store.get('profiles', []);
-  const existing = profiles.find((p) => p.id === id);
+  const existing = store.get('profiles', []).find((p) => p.id === id);
   if (!existing) throw new Error('کانفیگ پیدا نشد');
-  Object.assign(existing, parsed, {
-    id: existing.id,
-    subId: existing.subId,
-    favorite: existing.favorite,
-    totalBytes: existing.totalBytes,
-    createdAt: existing.createdAt,
-    lastUsedAt: existing.lastUsedAt,
-  });
-  store.set('profiles', profiles);
-  return profiles;
+  // The link decides everything about how to reach the server; the fields
+  // below are the user's and survive an edit.
+  return patchProfile(id, (p) => ({
+    ...parsed,
+    id: p.id,
+    subId: p.subId,
+    favorite: p.favorite,
+    totalBytes: p.totalBytes,
+    createdAt: p.createdAt,
+    lastUsedAt: p.lastUsedAt,
+  }));
 });
 
 ipcMain.handle('subscriptions:add', async (_e, url) => {
@@ -924,9 +1050,27 @@ function scheduleSubAutoUpdate() {
   if (!interval || interval <= 0) return;
   subAutoUpdateTimer = setInterval(async () => {
     const results = await refreshAllSubscriptions();
-    if (results.length) {
-      notify('ساب‌اسکریپشن‌ها به‌روزرسانی شدند', `${results.length} ساب‌اسکریپشن بررسی شد`, 'update');
+    if (!results.length) return;
+    // refreshAllSubscriptions resolves per-subscription failures rather than
+    // rejecting, so "we got some results back" is not the same as "it worked".
+    // This used to announce a successful update even when every single fetch
+    // had failed -- a notification telling the user their servers were fresh
+    // at the exact moment they had gone stale.
+    const failed = results.filter((r) => r && r.error).length;
+    const ok = results.length - failed;
+    if (ok > 0) {
+      notify(
+        'ساب‌اسکریپشن‌ها به‌روزرسانی شدند',
+        failed
+          ? `${ok} ساب‌اسکریپشن به‌روز شد، ${failed} مورد ناموفق بود`
+          : `${ok} ساب‌اسکریپشن به‌روز شد`,
+        'update'
+      );
+      // Only a refresh that actually replaced something needs the renderer to
+      // re-read; a round where everything failed changed no profile.
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('profiles-changed');
+    } else {
+      notify('به‌روزرسانی ساب‌اسکریپشن ناموفق بود', `هیچ‌کدام از ${failed} ساب‌اسکریپشن به‌روز نشد`, 'update');
     }
   }, interval);
 }
@@ -950,13 +1094,22 @@ ipcMain.handle('subscriptions:delete', async (_e, subId) => {
 });
 
 ipcMain.handle('subscriptions:update', (_e, { id, name, url }) => {
-  const subs = store.get('subscriptions', []);
-  const sub = subs.find((s) => s.id === id);
-  if (!sub) throw new Error('ساب‌اسکریپشن پیدا نشد');
-  if (name !== undefined) sub.name = name;
-  if (url !== undefined) sub.url = url;
-  store.set('subscriptions', subs);
-  return subs;
+  const patch = {};
+  if (name !== undefined) {
+    const clean = String(name).trim().slice(0, 120);
+    if (!clean) throw new Error('نام نمی‌تواند خالی باشد');
+    patch.name = clean;
+  }
+  if (url !== undefined) {
+    const clean = String(url).trim();
+    // Validated here rather than at the next refresh: an unusable URL saved now
+    // is a subscription that fails hours later, with nothing to connect it to.
+    if (!/^https?:\/\//i.test(clean)) throw new Error('آدرس باید با http:// یا https:// شروع شود');
+    patch.url = clean;
+  }
+  const next = patchSubscription(id, patch);
+  if (!next) throw new Error('ساب‌اسکریپشن پیدا نشد');
+  return next;
 });
 
 ipcMain.handle('connection:connect', async (_e, profileId) => {
@@ -1200,13 +1353,9 @@ ipcMain.handle('test:cancel', (_e, token) => {
   serverTest.cancel(token);
 });
 
-ipcMain.handle('profiles:setFavorite', (_e, { id, favorite }) => {
-  const profiles = store.get('profiles', []);
-  const p = profiles.find((x) => x.id === id);
-  if (p) p.favorite = !!favorite;
-  store.set('profiles', profiles);
-  return profiles;
-});
+ipcMain.handle('profiles:setFavorite', (_e, { id, favorite }) => (
+  patchProfile(id, { favorite: !!favorite })
+));
 
 ipcMain.handle('subscriptions:refreshAll', async () => {
   return refreshAllSubscriptions();
@@ -1220,6 +1369,7 @@ const BOOLEAN_SETTINGS = new Set([
   'minimizeToTray', 'autoReconnect', 'killSwitchEnabled', 'reduceMotion',
   'lanDirect', 'autoSelectBestServer', 'failoverEnabled', 'backupMonitoring',
   'notifications', 'notifyConnection', 'notifyFailover', 'notifyUpdates',
+  'sessionHistoryEnabled',
 ]);
 // Whole numbers with a range. Out-of-range is dropped rather than clamped, so
 // a control that sends nonsense is a no-op the user can see rather than a
@@ -1243,7 +1393,17 @@ function isValidHost(v) {
   return HOSTNAME_RE.test(v);
 }
 
-ipcMain.handle('settings:update', async (_e, patch) => {
+// The whitelist AND the type/range check for every setting, in one place.
+// `DEFAULT_SETTINGS` decides what a setting IS; the tables above decide what a
+// valid value looks like. Anything unrecognised or out of range is dropped
+// rather than clamped, so a control that sends nonsense is a visible no-op
+// instead of a silent substitution.
+//
+// Extracted because backup import feeds settings in too, and used to do it by
+// key-name whitelist alone -- no types, no ranges. A restored file could
+// therefore put a string where a port belonged, or a port of 0, and the first
+// thing to notice would be a connect that failed for no stated reason.
+function validateSettingsPatch(patch) {
   const allowed = new Set(Object.keys(DEFAULT_SETTINGS));
   const clean = {};
   for (const key of Object.keys(patch || {})) {
@@ -1279,6 +1439,11 @@ ipcMain.handle('settings:update', async (_e, patch) => {
     }
     clean[key] = value;
   }
+  return clean;
+}
+
+ipcMain.handle('settings:update', async (_e, patch) => {
+  const clean = validateSettingsPatch(patch);
 
   if ('socksPort' in clean || 'httpPort' in clean) {
     const prospective = { ...getSettings(), ...clean };
@@ -1310,6 +1475,12 @@ ipcMain.handle('settings:update', async (_e, patch) => {
   }
   if ('subAutoUpdateInterval' in clean) {
     scheduleSubAutoUpdate();
+  }
+  // Turning the log off clears it. A history that survives being switched off
+  // is not off -- and someone reaching for that switch is asking for what is
+  // already recorded to stop existing, not merely for the recording to stop.
+  if ('sessionHistoryEnabled' in clean && !clean.sessionHistoryEnabled) {
+    store.set('sessionHistory', []);
   }
   if ('routingMode' in clean || 'lanDirect' in clean) {
     invalidateRoutingCache();
@@ -1436,13 +1607,15 @@ ipcMain.handle('updater:cancelDownload', () => updateManager.cancelDownload());
 ipcMain.handle('updater:cancelAutoInstall', () => updateManager.cancelAutoInstall());
 ipcMain.handle('updater:openFolder', () => updateManager.openFolder());
 
-ipcMain.handle('profiles:resetUsage', (_e, id) => {
-  const profiles = store.get('profiles', []);
-  const p = profiles.find((x) => x.id === id);
-  if (p) p.totalBytes = 0;
-  store.set('profiles', profiles);
-  return profiles;
+// ---- session history ----
+ipcMain.handle('history:get', () => historySnapshot());
+
+ipcMain.handle('history:clear', () => {
+  store.set('sessionHistory', []);
+  return historySnapshot();
 });
+
+ipcMain.handle('profiles:resetUsage', (_e, id) => patchProfile(id, { totalBytes: 0 }));
 
 ipcMain.handle('profiles:resetAllUsage', () => {
   const profiles = store.get('profiles', []).map((p) => ({ ...p, totalBytes: 0 }));
@@ -1497,26 +1670,41 @@ ipcMain.handle('app:importBackup', async () => {
   });
   if (canceled || !filePaths.length) return { canceled: true };
 
+  // Read the size before the contents: JSON.parse on a multi-gigabyte file
+  // blocks the main thread until it throws, which looks exactly like the app
+  // hanging. A backup of ten thousand configs is comfortably under this.
   let data;
   try {
+    const { size } = fs.statSync(filePaths[0]);
+    if (size > 32 * 1024 * 1024) throw new Error('too-big');
     data = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
-  } catch {
+  } catch (err) {
+    throw new Error(err.message === 'too-big'
+      ? 'فایل پشتیبان بیش از حد بزرگ است'
+      : 'فایل پشتیبان معتبر نیست');
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray(data.profiles)) {
     throw new Error('فایل پشتیبان معتبر نیست');
   }
-  if (!Array.isArray(data.profiles)) throw new Error('فایل پشتیبان معتبر نیست');
 
-  store.set('profiles', data.profiles);
-  store.set('subscriptions', Array.isArray(data.subscriptions) ? data.subscriptions : []);
+  const { profiles, subscriptions, dropped } = sanitizeBackup(data);
+  if (!profiles.length && data.profiles.length) {
+    throw new Error('هیچ کانفیگ معتبری در این فایل پشتیبان پیدا نشد');
+  }
+
+  store.set('profiles', profiles);
+  store.set('subscriptions', subscriptions);
   if (data.settings && typeof data.settings === 'object') {
-    const allowedKeys = new Set(Object.keys(DEFAULT_SETTINGS));
-    const clean = {};
-    for (const key of Object.keys(data.settings)) {
-      if (allowedKeys.has(key)) clean[key] = data.settings[key];
-    }
-    updateSettings(clean);
+    // Routed through the same whitelist + type/range validation as
+    // settings:update rather than merged wholesale: a backup file is untrusted
+    // input like any other, and this one gets to set ports and listen hosts.
+    updateSettings(validateSettingsPatch(data.settings));
+    app.setLoginItemSettings({ openAtLogin: !!getSettings().launchOnStartup });
+    scheduleSubAutoUpdate();
+    invalidateRoutingCache();
   }
   store.set('activeProfileId', null);
-  return { canceled: false, profiles: data.profiles.length };
+  return { canceled: false, profiles: profiles.length, dropped };
 });
 
 // ---- Smart Routing IPC ----

@@ -78,6 +78,8 @@ class VpnCore extends EventEmitter {
    * @param {function} [deps.getShieldKey]
    * @param {function} [deps.getFailoverCandidates]
    * @param {function} [deps.selectOnReconnect]  ({profileId, signal}) => id
+   * @param {function} [deps.recordSession]       (entry) => void, once per
+   *        finished tunnel -- see lib/sessionLog.cjs
    * -- capabilities --
    * @param {function} deps.findFreePort
    * @param {function} deps.proxyPing
@@ -113,6 +115,11 @@ class VpnCore extends EventEmitter {
       getShieldKey: deps.getShieldKey || (() => null),
       getFailoverCandidates: deps.getFailoverCandidates || (() => []),
       selectOnReconnect: deps.selectOnReconnect || (async ({ profileId }) => profileId),
+      // Called once per finished tunnel with what it moved and why it ended.
+      // Optional, and a no-op by default: the core must stay constructible
+      // from nothing but fakes, and a session log is something the app keeps,
+      // not something being connected depends on.
+      recordSession: deps.recordSession || (() => {}),
 
       findFreePort: deps.findFreePort,
       proxyPing: deps.proxyPing,
@@ -265,7 +272,7 @@ class VpnCore extends EventEmitter {
       // "connected" would be a lie the UI acts on.
       this.machine.to('connecting', { reason });
       if (this.session) {
-        await this._teardown();
+        await this._teardown('switch');
         // The gap between two servers is still a gap. Kill Switch means no
         // traffic outside the tunnel, and a switch has no tunnel for a moment.
         await this.killSwitch.onSessionEnded();
@@ -324,7 +331,7 @@ class VpnCore extends EventEmitter {
     });
   }
 
-  async _teardown() {
+  async _teardown(reason = 'unknown') {
     const session = this.session;
     this.retiring = true;
     try {
@@ -332,7 +339,7 @@ class VpnCore extends EventEmitter {
       // just stopped accepting connections means no internet at all. The user's
       // intent is left intact, so the next connect puts it straight back.
       await this._reconcileProxy('disconnect');
-      this._detachSubsystems(session);
+      this._detachSubsystems(session, reason);
       await this.tunnel.close();
     } finally {
       this.retiring = false;
@@ -368,15 +375,19 @@ class VpnCore extends EventEmitter {
     await this.killSwitch.onConnected();
   }
 
-  _detachSubsystems(session) {
-    this._persistTraffic(session);
+  _detachSubsystems(session, reason = 'unknown') {
+    // takeTraffic RESETS the counter, so it is read exactly once here and the
+    // value handed to both consumers. Calling it twice would give the session
+    // log a tunnel that moved nothing.
+    const moved = this.telemetry.takeTraffic();
+    this._persistTraffic(session, moved);
+    this._recordSession(session, moved, reason);
     this.telemetry.detach();
     this.tunnelStatus.attach(null);
     this._updateHealth(null);
   }
 
-  _persistTraffic(session) {
-    const moved = this.telemetry.takeTraffic();
+  _persistTraffic(session, moved) {
     const total = moved.uplink + moved.downlink;
     if (!total || !session) return;
     const profiles = this.store.get('profiles', []);
@@ -384,6 +395,25 @@ class VpnCore extends EventEmitter {
     if (!profile) return;
     profile.totalBytes = (profile.totalBytes || 0) + total;
     this.store.set('profiles', profiles);
+  }
+
+  // One line of history per finished tunnel. Unlike the lifetime byte total
+  // above, this is written even when the session moved nothing: a connect that
+  // came up and was dropped ten seconds later is exactly the event worth
+  // having a record of.
+  _recordSession(session, moved, reason) {
+    if (!session) return;
+    const profile = this.findProfile(session.profileId);
+    this.recordSession({
+      profileId: session.profileId,
+      name: (profile && profile.name) || session.profileName || '',
+      startedAt: session.startedAt,
+      endedAt: Date.now(),
+      uplink: moved.uplink,
+      downlink: moved.downlink,
+      mode: session.mode,
+      reason,
+    });
   }
 
   _stampLastUsed(profileId) {
@@ -398,7 +428,7 @@ class VpnCore extends EventEmitter {
 
   async _handleDrop(session) {
     this.machine.to('disconnected', { reason: 'drop' });
-    this._detachSubsystems(session);
+    this._detachSubsystems(session, 'drop');
     // The tunnel died under it -- the dispatcher would keep accepting
     // connections and forwarding them into ports nothing is listening on, and
     // tunnel-mode routes would point into an adapter that no longer exists.

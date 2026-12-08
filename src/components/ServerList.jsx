@@ -1,13 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import SelectMenu from './SelectMenu.jsx';
 import ContextMenu from './ContextMenu.jsx';
 import { RenameModal, EditProfileModal, EditSubscriptionModal, SubscriptionDetailsModal, ConfirmModal } from './ManageModals.jsx';
 import QrModal from './QrModal.jsx';
 import SubTestModal from './SubTestModal.jsx';
-import { useModalOpenFlag } from './ModalShell.jsx';
+import { useModalOpenFlag } from '../hooks/useDialogChrome.js';
 import * as engine from '../finder/testEngine.js';
 import { formatBytes, relativeTime, subUsageInfo } from '../utils/format.js';
-import { isMeasuring, pingMs, pingTone, pingTitle, toneForMs } from '../utils/ping.js';
+import { isMeasuring, pingMs, pingTitle, toneForMs } from '../utils/ping.js';
+import { menuAnchor } from '../utils/menuAnchor.js';
+import VirtualCards, { VIRTUALIZE_ABOVE } from './VirtualCards.jsx';
 
 function groupStats(items) {
   return { totalBytes: items.reduce((sum, p) => sum + (p.totalBytes || 0), 0) };
@@ -44,11 +47,12 @@ function PingPill({ entry, onClick }) {
   const measuring = isMeasuring(entry);
   const ms = pingMs(entry);
   const failed = !!entry && entry.status === 'fail';
+  const stateClass = ms != null ? 'ok' : failed ? 'fail' : 'na';
 
   return (
     <button
       aria-label={pingTitle(entry)}
-      className={`ping ${pingTone(entry)} ${measuring ? 'measuring' : ''} ${entry?.method === 'tunnel' ? 'via-tunnel' : ''}`}
+      className={`ping ${stateClass} ${measuring ? 'measuring' : ''}`}
       onClick={onClick}
       title={pingTitle(entry)}
       aria-busy={measuring || undefined}
@@ -58,11 +62,10 @@ function PingPill({ entry, onClick }) {
         // Keyed on the measurement time so a fresh reading remounts and
         // replays its entrance -- the row visibly confirms it just updated.
         <span key={entry.at || 'v'} className="ping-num">
-          {ms}
-          <span className="ping-unit">ms</span>
+          {ms}ms
         </span>
       ) : !measuring && (
-        <span className="ping-num">{failed ? '؟' : '—'}</span>
+        <span className={`ping-num ${failed ? 'timeout' : ''}`}>{failed ? 'timeout' : '—'}</span>
       )}
     </button>
   );
@@ -94,102 +97,213 @@ function SweepRing({ done, total, stopping }) {
   );
 }
 
-// What a batch is doing, and then how it turned out. The result half is the
-// part that did not exist before: after measuring fifty servers the answer was
-// spread across fifty rows and nowhere else, so "did that help?" meant
-// scrolling the whole list to find out.
-function SweepStrip({ sweep, onDismiss }) {
-  if (!sweep) return null;
-  const percent = sweep.total ? Math.round((sweep.done / sweep.total) * 100) : 0;
-  const failed = Math.max(0, sweep.done - sweep.ok);
-
-  return (
-    <div className={`ping-sweep ${sweep.running ? 'running' : 'settled'}`}>
-      <div className="ping-sweep-track">
-        <span className="ping-sweep-fill" style={{ transform: `scaleX(${percent / 100})` }} />
-      </div>
-      <div className="ping-sweep-row">
-        {sweep.running ? (
-          <>
-            <span className="ping-sweep-count mono" dir="ltr">{sweep.done}/{sweep.total}</span>
-            <span className="ping-sweep-label">
-              {sweep.cancelled ? 'در حال توقف…' : 'در حال اندازه‌گیری پینگ واقعی…'}
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="ping-sweep-label">
-              {sweep.cancelled
-                ? `متوقف شد — ${sweep.done} سرور از ${sweep.total} سنجیده شد`
-                : sweep.ok === 0
-                  ? `هیچ‌کدام از ${sweep.done} سرور پاسخ ندادند`
-                  : `${sweep.ok} سرور از ${sweep.done} پاسخ داد`}
-            </span>
-            {sweep.best != null && (
-              <span className="ping-sweep-stat best">
-                بهترین <b className="mono" dir="ltr">{sweep.best}</b>ms
-              </span>
-            )}
-            {/* Redundant when nothing answered -- the label already says so. */}
-            {failed > 0 && sweep.ok > 0 && (
-              <span className="ping-sweep-stat failed">{failed} بی‌پاسخ</span>
-            )}
-            <button aria-label="بستن" className="ping-sweep-close" onClick={onDismiss} title="بستن">
-              <Icon name="close" size={12} />
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
+const SORT_OPTIONS = [
+  { value: 'default', label: 'پیش‌فرض' },
+  { value: 'fav', label: 'موردعلاقه‌ها' },
+  { value: 'ping', label: 'پینگ' },
+  { value: 'name', label: 'نام' },
+];
 
 // Memoized so a ping/traffic tick that changes one card's `ms` (or unrelated
 // App state) doesn't re-render every other card in a list that can run into
-// the hundreds. Relies on `onSelect`/`onDelete`/`onPing`/`onContextMenu` being
-// referentially stable (useCallback'd) across unrelated re-renders.
-const ServerCard = React.memo(function ServerCard({ profile, active, ping, onSelect, onRequestDelete, onPing, onContextMenu }) {
+// the hundreds. Relies on `onSelect`/`onSwipeDelete`/`onPing`/`onContextMenu`
+// being referentially stable (useCallback'd) across unrelated re-renders.
+const ServerCard = React.memo(function ServerCard({
+  profile, active, ping, onSelect, onRequestDelete, onSwipeDelete, onPing, onContextMenu,
+}) {
+  const cardRef = useRef(null);
+  const dragRef = useRef(null);
+  const suppressClickRef = useRef(false);
+  const removeTimerRef = useRef(null);
+  const [swiping, setSwiping] = useState(false);
+  const [swipe, setSwipe] = useState({ offset: 0, dir: null, armed: false });
+  const [removing, setRemoving] = useState(false);
+
+  useEffect(() => () => {
+    if (removeTimerRef.current) clearTimeout(removeTimerRef.current);
+  }, []);
+
+  const handlePointerDown = useCallback((e) => {
+    if (e.button !== 0 || removing) return;
+    if (e.target.closest('.ping')) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      swiping: false,
+      width: cardRef.current?.offsetWidth || 260,
+    };
+  }, [removing]);
+
+  const computeSwipe = useCallback((dx, width) => {
+    const dir = dx < 0 ? 'left' : 'right';
+    const abs = Math.abs(dx);
+    const damped = abs <= 128 ? abs : 128 + (abs - 128) * 0.28;
+    const offset = dir === 'left' ? -damped : damped;
+    const threshold = Math.max(78, Math.min(114, width * 0.34));
+    return { offset, dir, armed: damped >= threshold };
+  }, []);
+
+  const handlePointerMove = useCallback((e) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+
+    if (!d.swiping) {
+      if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) {
+        dragRef.current = null;
+        return;
+      }
+      if (Math.abs(dx) > 7 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        d.swiping = true;
+        suppressClickRef.current = true;
+        try { cardRef.current?.setPointerCapture?.(e.pointerId); } catch {}
+        setSwiping(true);
+      } else {
+        return;
+      }
+    }
+
+    const next = computeSwipe(dx, d.width);
+    setSwipe((prev) => (
+      prev.offset === next.offset && prev.dir === next.dir && prev.armed === next.armed ? prev : next
+    ));
+  }, [computeSwipe]);
+
+  const finishPointer = useCallback((e) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    try {
+      if (cardRef.current?.hasPointerCapture?.(e.pointerId)) {
+        cardRef.current.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+
+    if (!d.swiping) return;
+    requestAnimationFrame(() => { suppressClickRef.current = false; });
+
+    const { dir, armed } = computeSwipe(e.clientX - d.startX, d.width);
+    const triggered = e.type === 'pointerup' && armed;
+
+    setSwiping(false);
+    if (triggered && dir === 'left') {
+      setRemoving(true);
+      setSwipe({ offset: -(d.width + 40), dir: 'left', armed: true });
+      removeTimerRef.current = setTimeout(() => {
+        onSwipeDelete(profile);
+      }, 170);
+    } else {
+      if (triggered && dir === 'right') {
+        onPing(profile.id);
+      }
+      setSwipe({ offset: 0, dir: null, armed: false });
+    }
+  }, [computeSwipe, onPing, onSwipeDelete, profile]);
+
+  const handleSelectClick = useCallback(() => {
+    if (suppressClickRef.current || removing) return;
+    onSelect(profile.id);
+  }, [onSelect, profile.id, removing]);
+
+  const handleInfoKeyDown = useCallback((e) => {
+    if (e.key === 'Delete') {
+      e.preventDefault();
+      onRequestDelete(profile);
+    }
+  }, [onRequestDelete, profile]);
+
+  const showReveal = swipe.offset !== 0 || removing;
+  const isDeleteSwipe = swipe.dir === 'left';
+  const isPingSwipe = swipe.dir === 'right';
+
   return (
-    <div className={`server-card ${active ? 'active' : ''}`} onContextMenu={(e) => onContextMenu(e, profile)}>
-      {/* Selecting a server is the primary action of this whole screen, and it
-          used to live on a <div onClick>: no tab stop, no Enter, no role. The
-          app is otherwise keyboard-driven (Ctrl+K, Ctrl+V, Escape everywhere),
-          so the one thing a keyboard could not do was choose what to connect
-          to. It is a button now, and says which one is chosen. */}
-      <button
-        type="button"
-        className="info"
-        onClick={() => onSelect(profile.id)}
-        aria-pressed={active}
+    <div
+      ref={cardRef}
+      className={`server-card ${active ? 'active' : ''} ${swiping ? 'swiping' : ''} ${swipe.armed ? 'armed' : ''} ${isDeleteSwipe ? 'swipe-left' : ''} ${isPingSwipe ? 'swipe-right' : ''} ${removing ? 'removing' : ''}`}
+      onContextMenu={(e) => onContextMenu(e, profile)}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishPointer}
+      onPointerCancel={finishPointer}
+    >
+      {showReveal && (
+        <div
+          className={`server-card-swipe-bg ${isDeleteSwipe ? 'delete-reveal' : 'ping-reveal'}`}
+          aria-hidden="true"
+        >
+          <span className="swipe-trash">
+            <Icon name={isDeleteSwipe ? 'trash' : 'gauge'} size={14} />
+            <span className="swipe-hint">
+              {swipe.armed ? 'رها کن' : (isDeleteSwipe ? 'حذف' : 'پینگ')}
+            </span>
+          </span>
+        </div>
+      )}
+      <div
+        className="server-card-face"
+        style={showReveal ? { transform: `translateX(${swipe.offset}px)` } : undefined}
       >
-        <span className="name">
-          {profile.favorite && <Icon name="star" size={10} className="fav-mark" />}
-          {profile.name || profile.address}
-        </span>
-        {/* The protocol tag used to sit in the row's flex flow ahead of the
-            name, where it plus the ping pill plus the delete button left the
-            name about 58px in a 296px sidebar -- every server in the list
-            truncated, including the part that identifies it. It is secondary
-            detail, so it moved down to the line that already carries secondary
-            detail, and the name got the width back. */}
-        <span className="addr mono">
-          <span className="proto-tag">{profile.protocol}</span>
-          {profile.address}:{profile.port}
-          {profile.totalBytes > 0 && <span className="usage-tag"> · {formatBytes(profile.totalBytes)}</span>}
-        </span>
-      </button>
-      <PingPill entry={ping} onClick={() => onPing(profile.id)} />
-      <button aria-label="حذف" className="del" onClick={() => onRequestDelete(profile)} title="حذف">
-        <Icon name="close" size={13} />
-      </button>
+        {/* Selecting a server is the primary action of this whole screen, and it
+            used to live on a <div onClick>: no tab stop, no Enter, no role. The
+            app is otherwise keyboard-driven (Ctrl+K, Ctrl+V, Escape everywhere),
+            so the one thing a keyboard could not do was choose what to connect
+            to. It is a button now, and says which one is chosen. */}
+        <button
+          type="button"
+          className="info"
+          onClick={handleSelectClick}
+          onKeyDown={handleInfoKeyDown}
+          aria-pressed={active}
+        >
+          <span className="name">
+            {profile.favorite && <Icon name="star" size={10} className="fav-mark" />}
+            {profile.name || profile.address}
+          </span>
+          {/* The protocol tag used to sit in the row's flex flow ahead of the
+              name, where it plus the ping pill plus the delete button left the
+              name about 58px in a 296px sidebar -- every server in the list
+              truncated, including the part that identifies it. It is secondary
+              detail, so it moved down to the line that already carries secondary
+              detail, and the name got the width back. */}
+          <span className="addr mono">
+            <span className="proto-tag">{profile.protocol}</span>
+            {/* Its own element because `text-overflow` cannot reach a bare text
+                node inside a flex row: the address was simply sliced off at the
+                edge, with nothing to say there was more. */}
+            <span className="host">{profile.address}:{profile.port}</span>
+            {profile.totalBytes > 0 && <span className="usage-tag">· {formatBytes(profile.totalBytes)}</span>}
+          </span>
+        </button>
+        <PingPill entry={ping} onClick={() => onPing(profile.id)} />
+      </div>
     </div>
   );
 });
 
+const PINNED_SUBS_KEY = 'soul.pinnedSubs.v1';
+
+function loadPinnedSubs() {
+  try {
+    const raw = localStorage.getItem(PINNED_SUBS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePinnedSubs(ids) {
+  try {
+    localStorage.setItem(PINNED_SUBS_KEY, JSON.stringify(ids));
+  } catch {}
+}
+
 function ServerList({
   profiles, subscriptions, activeProfileId, connectionState, pings, updatingSubs, refreshingSubIds,
-  onSelect, onDelete, onPing, onPingAll, onAdd,
-  pingSweep, onCancelPingAll, onDismissPingSweep,
+  onSelect, onDelete, onPing, onPingAll, onAdd, onToggleFavorite,
+  pingSweep, onCancelPingAll,
   onRefreshSubscription, onUpdateAllSubscriptions, onDeleteSubscription,
   onConnectTo, onDisconnect, onRenameProfile, onEditProfile, onUpdateSubscription, onToast,
   initialQuery, initialSortBy, initialCollapsed, onSessionChange,
@@ -197,10 +311,13 @@ function ServerList({
   const [query, setQuery] = useState(initialQuery || '');
   const [sortBy, setSortBy] = useState(initialSortBy || 'default');
   const [collapsed, setCollapsed] = useState(initialCollapsed || {});
+  const [pinnedSubIds, setPinnedSubIds] = useState(loadPinnedSubs);
   const [ctxMenu, setCtxMenu] = useState(null);
   const [modal, setModal] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [testModal, setTestModal] = useState(null); // { sub, mode, autoConnectBest }
+  // The scroller a windowed group measures itself against. See VirtualCards.
+  const listRef = useRef(null);
 
   // "Restore Previous Session" -- reports query/sortBy/collapsed up (debounced)
   // whenever they change, so App.jsx can persist them; a no-op when the
@@ -261,6 +378,11 @@ function ServerList({
         ? { icon: 'stop', label: 'قطع اتصال', onClick: () => onDisconnect() }
         : { icon: 'power', label: 'اتصال', onClick: () => onConnectTo(profile.id) },
       { icon: 'gauge', label: 'نمایش پینگ', onClick: () => onPing(profile.id) },
+      {
+        icon: 'star',
+        label: profile.favorite ? 'حذف از موردعلاقه‌ها' : 'افزودن به موردعلاقه‌ها',
+        onClick: () => onToggleFavorite(profile),
+      },
       { icon: 'edit', label: 'ویرایش', sepBefore: true, onClick: () => setModal({ type: 'editProfile', profile }) },
       { icon: 'edit', label: 'تغییر نام', onClick: () => setModal({ type: 'renameProfile', profile }) },
       { icon: 'copy', label: 'کپی', onClick: () => copyText(profile.link, 'لینک کپی شد') },
@@ -268,14 +390,44 @@ function ServerList({
       { icon: 'qrcode', label: 'اشتراک‌گذاری با QR', onClick: () => setModal({ type: 'qr', value: profile.link, title: profile.name || profile.address, subtitle: `${profile.address}:${profile.port}` }) },
       { icon: 'trash', label: 'حذف', danger: true, sepBefore: true, onClick: () => requestDeleteProfile(profile) },
     ];
-    setCtxMenu({ x: e.clientX, y: e.clientY, title: profile.name || profile.address, items });
-  }, [activeProfileId, connectionState, onDisconnect, onConnectTo, onPing, requestDeleteProfile, copyText]);
+    setCtxMenu({ ...menuAnchor(e), title: profile.name || profile.address, items });
+  }, [activeProfileId, connectionState, onDisconnect, onConnectTo, onPing, onToggleFavorite, requestDeleteProfile, copyText]);
+
+  const sweeping = !!pingSweep && pingSweep.running;
+
+  const handleSubRealPing = useCallback((sub, items) => {
+    if (sweeping) {
+      if (pingSweep?.scope === sub.id) {
+        onCancelPingAll();
+      } else {
+        onToast?.('اندازه‌گیری پینگ در حال اجراست — صبر کن تا تمام شود یا متوقفش کن', 'error');
+      }
+      return;
+    }
+    const ids = (items && items.length ? items : profiles.filter((p) => p.subId === sub.id)).map((p) => p.id);
+    if (!ids.length) {
+      onToast?.('این ساب‌اسکریپشن کانفیگی ندارد', 'error');
+      return;
+    }
+    setCollapsed((c) => (c[sub.id] ? { ...c, [sub.id]: false } : c));
+    onPingAll(ids, { mode: 'real', scope: sub.id });
+  }, [sweeping, pingSweep?.scope, onCancelPingAll, onToast, profiles, onPingAll]);
+
+  const togglePinSub = useCallback((subId) => {
+    setPinnedSubIds((prev) => {
+      const next = prev.includes(subId) ? prev.filter((id) => id !== subId) : [subId, ...prev];
+      savePinnedSubs(next);
+      return next;
+    });
+  }, []);
 
   const openSubMenu = useCallback((e, sub) => {
     e.preventDefault();
+    const isPinned = pinnedSubIds.includes(sub.id);
     const items = [
       { icon: 'bolt', label: 'اتصال به بهترین سرور', onClick: () => startSubTest(sub, 'ping', true) },
-      { icon: 'gauge', label: 'پینگ گرفتن از تمام سرورها', onClick: () => startSubTest(sub, 'ping', false) },
+      { icon: 'gauge', label: 'پینگ واقعی تمام سرورها', onClick: () => handleSubRealPing(sub) },
+      { icon: 'pin', label: isPinned ? 'برداشتن پین' : 'پین کردن در بالا', onClick: () => togglePinSub(sub.id) },
       { icon: 'refresh', label: 'به‌روزرسانی ساب‌اسکریپشن', sepBefore: true, onClick: () => onRefreshSubscription(sub.id) },
       { icon: 'edit', label: 'ویرایش', sepBefore: true, onClick: () => setModal({ type: 'editSub', sub }) },
       { icon: 'edit', label: 'تغییر نام', onClick: () => setModal({ type: 'renameSub', sub }) },
@@ -284,8 +436,8 @@ function ServerList({
       { icon: 'info', label: 'مشاهده اطلاعات', onClick: () => setModal({ type: 'details', sub }) },
       { icon: 'trash', label: 'حذف', danger: true, sepBefore: true, onClick: () => requestDeleteSubscription(sub) },
     ];
-    setCtxMenu({ x: e.clientX, y: e.clientY, title: sub.name, items });
-  }, [onRefreshSubscription, requestDeleteSubscription, copyText, startSubTest]);
+    setCtxMenu({ ...menuAnchor(e), title: sub.name, items });
+  }, [pinnedSubIds, togglePinSub, onRefreshSubscription, requestDeleteSubscription, copyText, startSubTest, handleSubRealPing]);
 
   // Only the ping sort actually reads measurements. Making `pings` an
   // unconditional dependency meant a landing measurement re-filtered and
@@ -298,7 +450,13 @@ function ServerList({
       (p.name || '').toLowerCase().includes(q) || (p.address || '').toLowerCase().includes(q)
     );
     if (sortBy === 'name') {
-      list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
+    } else if (sortBy === 'fav') {
+      // Favourites first, everything else in its existing order. A stable sort
+      // is guaranteed by the language, so this reorders nothing else -- which
+      // is the point: it is a way to bring a handful of servers to the top, not
+      // a different ordering of the whole list.
+      list = [...list].sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0));
     } else if (pingsForSort) {
       list = [...list].sort((a, b) => {
         // Unmeasured and unreachable both sink to the bottom rather than
@@ -311,14 +469,40 @@ function ServerList({
     return list;
   }, [profiles, query, sortBy, pingsForSort]);
 
-  const groups = useMemoGroups(filtered, subscriptions);
+  const groups = useMemoGroups(filtered, subscriptions, pinnedSubIds);
+
+  const handleSwipeDelete = useCallback(async (profile) => {
+    try {
+      await onDelete(profile.id);
+      onToast?.(`«${profile.name || profile.address}» حذف شد`);
+    } catch (err) {
+      onToast?.(err.message || 'حذف ناموفق بود', 'error');
+    }
+  }, [onDelete, onToast]);
+
+  // One renderer for both the plain and the windowed path, so a change to a
+  // card can never apply to only one of them. Stable across ping ticks (every
+  // handler it closes over is already useCallback'd) so ServerCard's memo
+  // still does its job.
+  const renderCard = useCallback((p) => (
+    <ServerCard
+      key={p.id}
+      profile={p}
+      active={p.id === activeProfileId}
+      ping={pings[p.id]}
+      onSelect={onSelect}
+      onRequestDelete={requestDeleteProfile}
+      onSwipeDelete={handleSwipeDelete}
+      onPing={onPing}
+      onContextMenu={openProfileMenu}
+    />
+  ), [activeProfileId, pings, onSelect, requestDeleteProfile, handleSwipeDelete, onPing, openProfileMenu]);
 
   // Measures exactly what is on screen: with a search or a filter active,
   // sweeping the servers the user cannot see is work they did not ask for.
-  const sweeping = !!pingSweep && pingSweep.running;
   const runPingAll = useCallback(() => {
     if (sweeping) return;
-    onPingAll(filtered.map((p) => p.id));
+    onPingAll(filtered.map((p) => p.id), { mode: 'tcp', scope: 'all' });
   }, [sweeping, onPingAll, filtered]);
 
   if (!profiles.length) {
@@ -344,23 +528,33 @@ function ServerList({
           <Icon name="search" size={14} className="search-icon" />
           <input
             className="search-input"
-            placeholder="جست‌وجو…"
-            aria-label="جست‌وجو در کانفیگ‌ها"
+            placeholder="جستجو…"
+            aria-label="جستجو در کانفیگ‌ها"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <select
+        <SelectMenu
           className="sort-select"
-          aria-label="ترتیب فهرست"
+          ariaLabel="ترتیب فهرست"
           title="ترتیب فهرست"
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value)}
-        >
-          <option value="default">پیش‌فرض</option>
-          <option value="ping">پینگ</option>
-          <option value="name">نام</option>
-        </select>
+          options={SORT_OPTIONS}
+          onChange={setSortBy}
+        />
+        {subscriptions.length > 0 && (
+          <button
+            aria-label="به‌روزرسانی همه‌ی ساب‌اسکریپشن‌ها"
+            className="icon-btn"
+            onClick={onUpdateAllSubscriptions}
+            disabled={updatingSubs}
+            title="به‌روزرسانی همه‌ی ساب‌اسکریپشن‌ها"
+          >
+            {updatingSubs
+              ? <span className="icon-spinner" aria-hidden="true" />
+              : <Icon name="refresh" size={14} />}
+          </button>
+        )}
         <button
           aria-label={sweeping
             ? (pingSweep.cancelled ? 'در حال توقف…' : `توقف اندازه‌گیری (${pingSweep.done} از ${pingSweep.total})`)
@@ -378,16 +572,7 @@ function ServerList({
         </button>
       </div>
 
-      <SweepStrip sweep={pingSweep} onDismiss={onDismissPingSweep} />
-
-      {subscriptions.length > 0 && (
-        <button className="update-all-btn" onClick={onUpdateAllSubscriptions} disabled={updatingSubs}>
-          {updatingSubs && <span className="icon-spinner" aria-hidden="true" />}
-          {updatingSubs ? 'در حال به‌روزرسانی…' : 'به‌روزرسانی همه‌ی ساب‌اسکریپشن‌ها'}
-        </button>
-      )}
-
-      <div className="list">
+      <div className="list" ref={listRef}>
         {/* A filter that matches nothing used to render an empty box and no
             explanation -- indistinguishable from the list having failed to
             load. The toolbar stays put so the way out is where the way in was. */}
@@ -402,100 +587,175 @@ function ServerList({
                 : 'سروری برای نمایش نیست'}
             </p>
             {query.trim() && (
-              <button className="btn" onClick={() => setQuery('')}>پاک‌کردن جست‌وجو</button>
+              <button className="btn" onClick={() => setQuery('')}>پاک‌کردن جستجو</button>
             )}
           </div>
         )}
         {groups.map((group) => {
           const usageInfo = !group.local ? subUsageInfo(group.sub) : null;
           const critical = usageInfo && (usageInfo.expired || usageInfo.exhausted);
+          const isCollapsed = !!collapsed[group.key];
+          const isPinned = !group.local && pinnedSubIds.includes(group.sub.id);
+          const isRefreshing = !group.local && refreshingSubIds?.has(group.sub.id);
+
           return (
           <div key={group.key} className={`server-group ${group.local ? 'local-group' : ''}`}>
-            {(group.sub || group.local) && (
-              <div
-                className={`group-head ${group.local ? 'local' : ''} ${critical ? 'critical' : ''}`}
-                onContextMenu={!group.local ? (e) => openSubMenu(e, group.sub) : undefined}
-              >
+            {group.local && (
+              <div className="group-head local">
                 <div className="group-head-row">
                   <button
                     className="group-toggle"
-                    aria-expanded={!collapsed[group.key]}
+                    aria-expanded={!isCollapsed}
                     onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !c[group.key] }))}
                   >
-                    <span className={`chev ${collapsed[group.key] ? 'closed' : ''}`}>
-                      <Icon name="chevron" size={12} />
+                    <span className={`chev ${isCollapsed ? 'closed' : ''}`}>
+                      <Icon name="chevron" size={13} />
                     </span>
-                    {group.local && <Icon name="folder" size={12} className="local-icon" />}
-                    <span className="group-name">{group.local ? 'لوکال' : group.sub.name}</span>
+                    <Icon name="folder" size={13} className="local-icon" />
+                    <span className="group-name">
+                      لوکال <span className="group-count mono">({group.items.length})</span>
+                    </span>
                     <span className="group-stats">
                       {group.stats.totalBytes > 0 && (
                         <span className="stat-chip size">{formatBytes(group.stats.totalBytes)}</span>
                       )}
                       <GroupPing items={group.items} pings={pings} />
                     </span>
-                    {!group.local && <span className="group-meta">{relativeTime(group.sub.lastUpdated)}</span>}
                   </button>
-                  {!group.local && (
-                    <>
-                      <button
-                        aria-label="به‌روزرسانی"
-                        className="group-action"
-                        onClick={() => onRefreshSubscription(group.sub.id)}
-                        disabled={refreshingSubIds?.has(group.sub.id)}
-                        title="به‌روزرسانی"
-                      >
-                        {refreshingSubIds?.has(group.sub.id)
-                          ? <span className="icon-spinner" aria-hidden="true" />
-                          : <Icon name="refresh" size={13} />}
-                      </button>
-                      <button aria-label="حذف ساب‌اسکریپشن" className="group-action danger" onClick={() => requestDeleteSubscription(group.sub)} title="حذف ساب‌اسکریپشن">
-                        <Icon name="close" size={13} />
-                      </button>
-                    </>
-                  )}
                 </div>
-                {usageInfo && (
-                  <div className="sub-usage">
-                    <div className="usage-bar-track">
-                      <div
-                        className={`usage-bar-fill ${critical ? 'critical' : ''}`}
-                        style={{ transform: `scaleX(${Math.max(usageInfo.total > 0 ? usageInfo.pct : 0, usageInfo.total > 0 ? 2 : 0) / 100})` }}
-                      />
-                    </div>
-                    <div className="usage-row">
-                      <span className="usage-text">
-                        {usageInfo.total > 0
-                          ? `${formatBytes(usageInfo.used)} / ${formatBytes(usageInfo.total)}`
-                          : formatBytes(usageInfo.used)}
-                      </span>
-                      {usageInfo.daysLeft !== null && (
-                        <span className={`usage-expiry ${usageInfo.expired ? 'critical' : ''}`}>
-                          {usageInfo.expired ? 'منقضی شده' : `${usageInfo.daysLeft} روز تا انقضا`}
-                        </span>
-                      )}
-                    </div>
-                    {critical && (
-                      <div className="usage-warn">
-                        <Icon name="info" size={11} />
-                        {usageInfo.expired ? 'این ساب‌اسکریپشن منقضی شده است' : 'حجم این ساب‌اسکریپشن به پایان رسیده است'}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             )}
-            {!collapsed[group.key] && group.items.map((p) => (
-              <ServerCard
-                key={p.id}
-                profile={p}
-                active={p.id === activeProfileId}
-                ping={pings[p.id]}
-                onSelect={onSelect}
-                onRequestDelete={requestDeleteProfile}
-                onPing={onPing}
-                onContextMenu={openProfileMenu}
-              />
-            ))}
+
+            {group.sub && (
+              <div
+                className={`group-head sub ${critical ? 'critical' : ''}`}
+                onContextMenu={(e) => openSubMenu(e, group.sub)}
+              >
+                <div className="group-col-lead">
+                  <button
+                    type="button"
+                    aria-label="به‌روزرسانی ساب‌اسکریپشن"
+                    className="group-lead-btn refresh"
+                    onClick={() => onRefreshSubscription(group.sub.id)}
+                    disabled={isRefreshing}
+                    title={`به‌روزرسانی · ${relativeTime(group.sub.lastUpdated)}`}
+                  >
+                    <Icon name="refresh" size={16} className={isRefreshing ? 'spin-icon' : ''} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isCollapsed ? 'باز کردن گروه' : 'جمع‌کردن گروه'}
+                    aria-expanded={!isCollapsed}
+                    className="group-lead-btn toggle"
+                    onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !c[group.key] }))}
+                    title={isCollapsed ? 'باز کردن' : 'جمع‌کردن'}
+                  >
+                    <span className={`chev ${isCollapsed ? 'closed' : ''}`}>
+                      <Icon name="chevron" size={14} />
+                    </span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="group-col-main"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => setCollapsed((c) => ({ ...c, [group.key]: !c[group.key] }))}
+                >
+                  <div className="group-title-row">
+                    <span className="group-sub-name">
+                      <bdi dir="auto">{`${group.sub.name} (${group.items.length})`}</bdi>
+                    </span>
+                    {isPinned && <Icon name="pin" size={12} className="group-pin" />}
+                  </div>
+
+                  {usageInfo ? (
+                    <>
+                      <div className="sub-usage-bar">
+                        <div
+                          className={`sub-usage-fill ${critical ? 'critical' : ''}`}
+                          style={{
+                            transform: `scaleX(${
+                              usageInfo.total > 0
+                                ? Math.max(usageInfo.pct, 3) / 100
+                                : 0.04
+                            })`,
+                          }}
+                        />
+                      </div>
+                      <div className="sub-usage-meta">
+                        <span className="sub-usage-amount mono" dir="ltr">
+                          {usageInfo.total > 0
+                            ? `${formatBytes(usageInfo.used, 2)} / ${formatBytes(usageInfo.total, 1)}`
+                            : `${formatBytes(usageInfo.used, 2)} / ∞`}
+                        </span>
+                        <span className={`sub-usage-exp ${usageInfo.expired ? 'critical' : ''}`}>
+                          {usageInfo.daysLeft === null
+                            ? <span className="mono">∞</span>
+                            : usageInfo.expired
+                              ? 'منقضی شده'
+                              : `${usageInfo.daysLeft} روز`}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="sub-usage-bar idle" />
+                      <div className="sub-usage-meta">
+                        <span className="sub-usage-updated">{relativeTime(group.sub.lastUpdated)}</span>
+                        {group.stats.totalBytes > 0 && (
+                          <span className="sub-usage-amount mono" dir="ltr">{formatBytes(group.stats.totalBytes)}</span>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {critical && (
+                    <div className="usage-warn">
+                      <Icon name="info" size={11} />
+                      {usageInfo.expired ? 'منقضی شده' : 'حجم به پایان رسیده'}
+                    </div>
+                  )}
+                </button>
+
+                <div className="group-col-actions">
+                  {(() => {
+                    const subSweeping = sweeping && pingSweep?.scope === group.sub.id;
+                    return (
+                      <button
+                        type="button"
+                        aria-label={subSweeping ? 'توقف پینگ واقعی' : 'پینگ واقعی سرورهای این ساب‌اسکریپشن'}
+                        className={`group-action-icon test ${subSweeping ? 'busy' : ''}`}
+                        onClick={() => handleSubRealPing(group.sub, group.items)}
+                        disabled={subSweeping && pingSweep.cancelled}
+                        title={subSweeping
+                          ? (pingSweep.cancelled ? 'در حال توقف…' : `توقف تست (${pingSweep.done} از ${pingSweep.total})`)
+                          : 'پینگ واقعی سرورهای این ساب‌اسکریپشن'}
+                      >
+                        {subSweeping
+                          ? <SweepRing done={pingSweep.done} total={pingSweep.total} stopping={pingSweep.cancelled} />
+                          : <Icon name="gauge" size={17} />}
+                      </button>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    aria-label="گزینه‌های ساب‌اسکریپشن"
+                    className="group-action-icon more"
+                    onClick={(e) => openSubMenu(e, group.sub)}
+                    title="گزینه‌های بیشتر"
+                  >
+                    <Icon name="more" size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!isCollapsed && (
+              group.items.length > VIRTUALIZE_ABOVE
+                ? <VirtualCards items={group.items} scrollRef={listRef} renderItem={renderCard} />
+                : group.items.map(renderCard)
+            )}
           </div>
           );
         })}
@@ -534,7 +794,7 @@ function ServerList({
         />
       )}
       {modal?.type === 'details' && (
-        <SubscriptionDetailsModal sub={modal.sub} onClose={() => setModal(null)} />
+        <SubscriptionDetailsModal sub={modal.sub} onClose={() => setModal(null)} onToast={onToast} />
       )}
       {modal?.type === 'qr' && (
         <QrModal
@@ -586,7 +846,7 @@ function ServerList({
 // the comparison actually holds.
 export default React.memo(ServerList);
 
-function useMemoGroups(filtered, subscriptions) {
+function useMemoGroups(filtered, subscriptions, pinnedSubIds = []) {
   return useMemo(() => {
     const bySub = new Map();
     const noGroup = [];
@@ -603,12 +863,17 @@ function useMemoGroups(filtered, subscriptions) {
         noGroup.push(p);
       }
     }
+    const pinnedSet = new Set(pinnedSubIds);
+    const orderedSubs = [
+      ...subscriptions.filter((s) => pinnedSet.has(s.id)),
+      ...subscriptions.filter((s) => !pinnedSet.has(s.id)),
+    ];
     const groups = [];
-    if (noGroup.length) groups.push({ key: 'none', sub: null, local: true, items: noGroup, stats: groupStats(noGroup) });
-    for (const sub of subscriptions) {
+    for (const sub of orderedSubs) {
       const items = bySub.get(sub.id) || [];
       if (items.length) groups.push({ key: sub.id, sub, items, stats: groupStats(items) });
     }
+    if (noGroup.length) groups.push({ key: 'none', sub: null, local: true, items: noGroup, stats: groupStats(noGroup) });
     return groups;
-  }, [filtered, subscriptions]);
+  }, [filtered, subscriptions, pinnedSubIds]);
 }

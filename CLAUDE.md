@@ -23,7 +23,7 @@ Two things shape almost every decision in the codebase:
 
 | Command | What it does | Runs here? |
 | --- | --- | --- |
-| `npm test` | `node --test test/*.test.cjs` — 98 tests, no deps, no network | ✅ yes |
+| `npm test` | `node --test test/*.test.cjs` — 209 tests, no deps, no network | ✅ yes |
 | `npm run build:ui` | Vite build of the renderer into `dist/` | ✅ yes |
 | `npm run dev` / `npm start` | `vite build` then `electron .` | ❌ needs Windows + `bin/` |
 | `npm run dist` | `release/setup.exe` — one NSIS installer carrying x64 + ia32 | ❌ Windows |
@@ -56,9 +56,11 @@ src/                 renderer (ESM, .jsx/.js, React 18)
   components/        one file per screen/panel; default export, PascalCase
   components/finder/ the Server Finder UI (overlay, toolbar, cards, dashboard)
   finder/            Server Finder's test-batch engine (module-level store)
-  utils/             pure helpers: format, geo, ping shape, score, session
-  index.css          the entire stylesheet (~4.7k lines), CSS variables on :root
-test/                node:test suites, all targeting electron/vpn/*
+  utils/             pure helpers: format, geo, ping shape, score, session,
+                     search folding, palette ranking, sparkline geometry
+  index.css          the entire stylesheet (~5.7k lines), CSS variables on :root
+test/                node:test suites over electron/vpn/*, electron/lib/* and the
+                     handful of pure renderer helpers that have a `.mjs` twin
 scripts/build-exe.cjs the packaging pipeline
 soul server.txt      the curated Soul pool, fetched at runtime from raw.githubusercontent
 README.{en,fa,ru}.md three-language README set behind README.md's picker
@@ -107,13 +109,15 @@ rollback), `ports.cjs` (the whole port layout allocated in one pass — collisio
 impossible by construction), `endpoints.cjs` (probe vs system-proxy vs local-proxy targets
 — getting these mixed up produces measurements that are confidently wrong),
 `routingPlan.cjs`, `telemetry.cjs`, `tunnelStatus.cjs`, `killSwitchGuard.cjs`,
-`reconnect.cjs`, `dispatcherHost.cjs`.
+`reconnect.cjs`, `dispatcherHost.cjs`, `connectError.cjs` (turns whatever xray printed
+before dying into a Persian sentence the user can act on — pure, so it is tested).
 
 ### `electron/lib/` — the leaf mechanics
 
 | Path | Concern |
 | --- | --- |
 | `store.cjs` | crash-safe JSON store: tmp + fsync + `.bak` snapshot + atomic rename; a damaged file falls back to the backup and is quarantined, never overwritten |
+| `backup.cjs` | **pure**: rebuilds every profile in a restored backup from its `link` through `parsers.cjs`, so an imported file can never put a shape in the store that no parser produced |
 | `parsers.cjs` | link → profile for every supported protocol, plus subscription decoding |
 | `xrayConfig.cjs` | the xray config builder (inbounds, outbounds, TUN, DNS, shield splice) |
 | `xrayProcess.cjs` | xray's lifetime, its log stream |
@@ -122,6 +126,8 @@ impossible by construction), `endpoints.cjs` (probe vs system-proxy vs local-pro
 | `shield/` | Adaptive Shield: `profiles.cjs` is the catalogue of anti-DPI treatments, `tuner.cjs` measures which one this network needs, `index.cjs` remembers the answer keyed by a hashed network fingerprint |
 | `update/` | feed → resumable download → SHA-512 verify → installer; one immutable status snapshot per change, pushed to the renderer |
 | `soulPool.cjs` | the curated pool, kept out of `profiles`; two-stage funnel (cheap TCP fan-out, then real tunnels through the best few) |
+| `sessionLog.cjs` | **pure**: what a finished session is, which local day it belongs to, and what a week of them adds up to. The renderer renders this answer rather than computing its own |
+| `fetchText.cjs` | the only outbound HTTP in the app: http/https only (on redirects too), hard byte cap, Persian errors |
 | `systemProxy*.cjs`, `killSwitch.cjs`, `tunNetwork.cjs`, `elevation.cjs` | the Windows-facing edges |
 
 ## Conventions
@@ -154,7 +160,15 @@ The routing rule list lives under its own store key (`routingRules`), not in `se
 it's a growing user-edited collection, and the settings whitelist has nothing useful to say
 about it. Store keys in use: `profiles`, `subscriptions`, `settings`, `activeProfileId`,
 `connectionMode`, `activeMode`, `routingRules`, `soulProfiles`, `soulModeEnabled`,
-`soulLastWinner`, `soulProfilesFetchedAt`, `shieldManualKey`, `systemProxy*`.
+`soulLastWinner`, `soulProfilesFetchedAt`, `shieldManualKey`, `systemProxy*`,
+`sessionHistory`.
+
+`sessionHistory` is the same kind of thing as `routingRules` and lives under the same
+rule: a growing collection rather than a preference. It is one line per finished tunnel
+(see `lib/sessionLog.cjs`), written by the core through the `recordSession` dep, capped,
+and gated on the `sessionHistoryEnabled` setting — which, when turned off, also clears
+what is already stored. It is deliberately NOT in the backup file: it is a record of the
+user's activity, not configuration, and a backup is a file people share.
 
 ### Renderer
 
@@ -182,8 +196,42 @@ about it. Store keys in use: `profiles`, `subscriptions`, `settings`, `activePro
 - The Server Finder UI lives in `components/finder/` (overlay shell + toolbar + test bar
   + cards + dashboard); its batch engine stays in `src/finder/testEngine.js` and closing
   the overlay must never stop a running batch.
+- **The command palette (Ctrl+Shift+P) decides nothing.** `hooks/useCommands.js` builds
+  its list out of the domain hooks App already owns, so a command and the button that
+  does the same thing are one implementation. A command that cannot run right now is
+  omitted, never disabled: a dead row in a keyboard-driven list has to be skipped by the
+  arrow keys, by Enter, by the initial selection and by scroll-into-view, which is four
+  places to get wrong. Ranking lives in `utils/commandMatch.mjs` and is tested.
+- **Every search box folds text the same way**, through `utils/searchText.mjs`
+  (`normalizeSearch` for comparing, `foldChars` when offsets into the original string
+  matter, as the palette's match highlight does). Two boxes that disagree about whether
+  ک and ك are the same letter is a bug the user reads as "search is broken sometimes".
+- **Every dialog gets its chrome from `hooks/useDialogChrome.js`** — Escape, the Tab trap,
+  focus return to the opener, and the shared `modalOpen` counter the global shortcuts read.
+  `ModalShell` wraps it in the standard `.overlay`/`.modal` box; the two surfaces that are
+  dialogs without being `.overlay` dialogs (the Server Finder, `SubTestModal`) call the
+  hook directly. There is no fourth copy — a dialog that hand-rolls three of those four
+  behaviours is still broken in the way the fourth describes.
+- **A list that can hold hundreds of rows is windowed**, via `components/VirtualCards.jsx`
+  (`hostMode="wrapper"` for the sidebar's groups, `"scroller"` for the finder's listbox,
+  which is a `role="listbox"` whose children must stay its direct children). Below
+  `VIRTUALIZE_ABOVE` nothing changes, so small lists never touch that path. Two rules:
+  keyboard navigation must address rows by id and scroll arithmetically for rows that are
+  not mounted, and the spacer height must keep the scroll extent *identical* to the
+  un-windowed list — that formula lives in `utils/listWindow.mjs` and is tested.
+- **Return new objects from main, never mutated ones.** `store.get('profiles')` hands back
+  the live array; an IPC handler that edits an entry in place and returns that same array
+  gives the renderer a value React bails out of and a profile object the memoised cards
+  consider unchanged. `patchProfile`/`patchSubscription` in `main.cjs` exist for this, and
+  `devMock.js` mirrors them — renaming, starring and editing a config all silently did
+  nothing on screen until they did.
 - localStorage keys are versioned and namespaced: `soul.session.v1`,
-  `soul.finder.results.v1`. Always `try/catch` around access (quota / private mode).
+  `soul.finder.results.v1`, `soul.sidebar.width.v1`. Always `try/catch` around access
+  (quota / private mode).
+- **`requestAnimationFrame` is the app's batching clock** (`utils/rafBatch.js`,
+  `telemetryStore.js`, `finder/testEngine.js`) and it does not tick while the window is
+  hidden to tray. That is fine — the buffers hold the latest value and flush on restore —
+  but it means anything that must run while hidden cannot be scheduled on a frame.
 - Numeric/latin runs inside RTL text use `className="mono"` (it forces `direction: ltr`
   and tabular numerals). The titlebar is deliberately `direction: ltr` for Windows layout.
 
@@ -205,17 +253,34 @@ about it. Store keys in use: `profiles`, `subscriptions`, `settings`, `activePro
 ## Testing
 
 `npm test` runs `test/*.test.cjs` on Node's built-in runner — no dependencies, no
-Windows, no network, no xray. Coverage is the coordination layer: `core`, `machine`,
+Windows, no network, no xray. Coverage is the coordination layer -- `core`, `machine`,
 `tunnel`, `ports`, `endpoints`, `routingPlan`, `reconnect`, `telemetry`,
-`killSwitchGuard`, `xrayConfig`, `xrayProcess`.
+`killSwitchGuard`, `xrayConfig`, `xrayProcess` -- plus the pure decisions that are easy to
+get quietly wrong: `backup` (what survives an import), `connectError` (what the user is
+told when a connect fails), `healthMonitor` (that nothing keeps probing after a
+disconnect), `virtualCards` (that a windowed list measures exactly what the full one did),
+`sessionLog` (that one corrupt row cannot make a whole screen's totals NaN),
+`commandMatch` (that the palette ranks by match quality, not by whatever matched first)
+and `sparkline` (that the live graph's ceiling holds still and its window fills from the
+right).
 
 Tests build a `VpnCore` from hand-written fakes (`makeCore()` in `test/core.test.cjs`) and
 assert on an ordered `calls` array — so they pin *ordering, cancellation and rollback*,
 which is where the historical bugs lived. **Keep new coordination logic injectable**; if a
 change to `vpn/` cannot be tested without Windows, the dependency is in the wrong file.
 
-Renderer code and `lib/` OS edges have no automated tests. Verify those by reasoning and
-by running the Vite dev harness where possible, and say plainly what you could not verify.
+Renderer code and `lib/` OS edges are mostly untested. Verify those by reasoning and by
+running the Vite dev harness, and say plainly what you could not verify.
+
+Two things make the harness worth more than it looks:
+
+- **`?bulk=N`** mints N synthetic servers (`src/devMock.js`), which is the only way to see
+  the sidebar and the Server Finder at the size they are actually used at. Both window
+  their lists past `VIRTUALIZE_ABOVE`; regressions there are invisible on nine servers.
+- **A pure helper with a `.mjs` extension can be tested.** `src/utils/listWindow.mjs` is
+  imported by the component *and* by a CommonJS test through `await import()`. When a
+  renderer decision is arithmetic worth pinning, that is the shape to give it -- a second
+  copy of the formula in a test helper drifts the first time either changes.
 
 ## Gotchas
 
@@ -233,6 +298,10 @@ by running the Vite dev harness where possible, and say plainly what you could n
   `app.asar` predates the run (stale app code would otherwise ship silently). Don't
   "simplify" those guards away. `nsis.warningsAsErrors: false` is deliberate — makensis
   warns about any artifact literally named `setup.exe`, and that name is a product decision.
+- **Nothing the installer needs may live in the install folder.** The old uninstaller moves
+  every file out of it and aborts on a busy one, which the running installer is. Updates
+  download to userData; `scripts/installer.nsh` relaunches from `%TEMP%` for the releases
+  (≤ 1.3.0) that still download into `<install dir>\Updates`.
 - **The installer is dual-arch, the portable build is x64-only.** Intentional: a portable
   exe has no installer step that could pick a payload.
 - **Portable data lives next to the exe.** `PORTABLE_EXECUTABLE_DIR` switches the store to

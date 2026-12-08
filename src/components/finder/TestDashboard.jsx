@@ -180,7 +180,9 @@ function ActiveTests({ t, profileById, onSkip }) {
         return (
           <div key={id} className="active-row">
             <span className="ar-pulse" aria-hidden="true" />
-            <span className="ar-flag">{geo?.flag || '🌐'}</span>
+            <span className="ar-flag">
+              {geo?.iso ? <span className="country-badge mono">{geo.iso}</span> : <Icon name="globe" size={13} />}
+            </span>
             <div className="ar-info">
               <span className="ar-name">{p?.name || id}</span>
               <PhaseSteps mode={t.mode} phase={r?.phase} />
@@ -224,7 +226,9 @@ function Leaderboard({ t, profiles, priority, onConnect, activeProfileId }) {
         return (
           <div key={x.p.id} className={`lb-row ${i === 0 ? 'top' : ''}`}>
             <span className={`lb-rank mono ${i === 0 ? 'gold' : ''}`}>{i + 1}</span>
-            <span className="lb-flag">{geo?.flag || '🌐'}</span>
+            <span className="lb-flag">
+              {geo?.iso ? <span className="country-badge mono">{geo.iso}</span> : <Icon name="globe" size={12} />}
+            </span>
             <span className="lb-name">{x.p.name || x.p.address}</span>
             <span className="lb-score mono"><AnimatedNumber value={x.score} /></span>
             <button
@@ -252,7 +256,7 @@ function Feed({ logs }) {
         <div key={`${l.t}-${i}`} className={`feed-line tone-${l.tone}`}>
           <span className="feed-dot" aria-hidden="true" />
           <span className="feed-msg">{l.msg}</span>
-          <span className="feed-t mono">{new Date(l.t).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+          <span className="feed-t mono">{new Date(l.t).toLocaleTimeString('fa-IR-u-nu-latn', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
         </div>
       ))}
     </div>
@@ -282,7 +286,11 @@ function CompletionHero({ batch, best, onConnect, onRetest, onBack, activeProfil
       {best && (
         <div className="done-best">
           <span className="db-label">بهترین انتخاب</span>
-          <span className="db-flag">{countryOf(best.profile)?.flag || '🌐'}</span>
+          <span className="db-flag">
+            {countryOf(best.profile)?.iso
+              ? <span className="country-badge mono">{countryOf(best.profile).iso}</span>
+              : <Icon name="globe" size={15} />}
+          </span>
           <span className="db-name">{best.profile.name || best.profile.address}</span>
           <span className="db-score mono">{best.score}</span>
         </div>

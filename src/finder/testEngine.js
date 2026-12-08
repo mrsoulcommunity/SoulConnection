@@ -148,8 +148,38 @@ function ensureEventBridge() {
 }
 
 let profileNames = {};
+
+// ---- Results outlive the servers they describe ----
+//
+// `state.results` is keyed by profile id and persisted, and nothing ever
+// removed an entry. Deleting a config, refreshing a subscription onto a feed
+// that dropped a server, restoring a backup -- every one of those leaves a
+// result behind for an id that will never be looked up again, and the store is
+// written back to localStorage after every batch. On a machine that has run
+// the finder over a few large subscriptions for a few months that pocket grows
+// without a ceiling and eventually takes the 5MB quota with it, at which point
+// `persistResults` starts failing silently and results stop surviving a
+// restart at all.
+//
+// ServerFinder already tells the engine the full set of live profiles on every
+// render (it needs the names for the log), so that call is the natural place
+// to notice what has gone. Anything currently being tested is exempt: a batch
+// can outlive the overlay, and a mid-flight result must not be swept out from
+// under its own card.
 export function setProfileNames(map) {
   profileNames = map;
+  const live = new Set(Object.keys(map));
+  let pruned = 0;
+  for (const id of Object.keys(state.results)) {
+    if (live.has(id)) continue;
+    const status = state.results[id]?.status;
+    if (status === 'testing' || status === 'queued') continue;
+    delete state.results[id];
+    pruned++;
+  }
+  if (!pruned) return;
+  persistResults();
+  emit();
 }
 const nameOf = (id) => profileNames[id] || id;
 

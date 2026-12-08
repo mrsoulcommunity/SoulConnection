@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import CustomConfigForm from './CustomConfigForm.jsx';
 import ModalShell from './ModalShell.jsx';
+import Icon from './Icon.jsx';
 
 export default function AddModal({ onClose, onAddLink, onAddSubscription, onAddCustom }) {
   const [tab, setTab] = useState('link');
@@ -27,11 +28,24 @@ export default function AddModal({ onClose, onAddLink, onAddSubscription, onAddC
 
   return (
     <ModalShell label="افزودن کانفیگ" onClose={onClose} className={tab === 'custom' ? 'wide' : ''}>
-      <h3>افزودن کانفیگ</h3>
+      <div className="modal-head">
+        <h3>افزودن کانفیگ</h3>
+        <button type="button" aria-label="بستن" className="icon-btn ghost modal-close" onClick={onClose} title="بستن">
+          <Icon name="close" size={15} />
+        </button>
+      </div>
       <p className="hint">
         {tab === 'custom'
           ? 'تمام تنظیمات کانفیگ را به‌صورت دستی وارد کن.'
-          : 'یک یا چند لینک vmess://, vless://, trojan:// یا ss:// (پشت‌سرهم یا در چند خط) یا یک آدرس ساب‌اسکریپشن وارد کن.'}
+          : (
+            // Each scheme is isolated: left bare, the bidi algorithm moved the
+            // "://" and the commas to the wrong ends.
+            <>
+              یک یا چند لینک <bdi dir="ltr">vmess://</bdi>، <bdi dir="ltr">vless://</bdi>،{' '}
+              <bdi dir="ltr">trojan://</bdi> یا <bdi dir="ltr">ss://</bdi> (پشت‌سرهم یا در چند خط) یا یک
+              آدرس ساب‌اسکریپشن وارد کن.
+            </>
+          )}
       </p>
 
       <div className="tabs" role="tablist">

@@ -44,7 +44,9 @@ const FinderCard = React.memo(function FinderCard({
         >
           <Icon name="star" size={14} />
         </button>
-        <span className="flag" title={geo?.label}>{geo?.flag || '🌐'}</span>
+        <span className="flag" title={geo?.label}>
+          {geo?.iso ? <span className="country-badge mono">{geo.iso}</span> : <Icon name="globe" size={16} />}
+        </span>
         <div className="fcard-info">
           <div className="fcard-name">
             {profile.name || profile.address}
@@ -54,7 +56,9 @@ const FinderCard = React.memo(function FinderCard({
           <div className="fcard-meta">
             {geo && <span>{geo.label}</span>}
             <span>{sub ? sub.name : 'دستی'}</span>
-            <span className="mono proto">{profile.protocol}</span>
+            {/* Wrapped: `.mono` is left-to-right, which would carry the separator
+                the row draws before this item round to its far side. */}
+            <span><span className="mono proto">{profile.protocol}</span></span>
             {result?.status === 'ok' && result.testedAt && (
               <span className="tested-at">تست: {relativeTime(result.testedAt)}</span>
             )}
@@ -84,24 +88,29 @@ const FinderCard = React.memo(function FinderCard({
           <div className="fcard-status">
             <span className="fcard-skip">ردشده</span>
           </div>
+        ) : !result ? (
+          <span className="fcard-untested">تست‌نشده</span>
         ) : (
           <div className="fcard-metrics mono">
             <span className={`fm tone-${msTone(m.latency)}`} title="تاخیر">{fmtMs(m.latency)}</span>
             {m.down != null && <span className="fm tone-good" title="دانلود">↓{mbps(m.down)}</span>}
-            {m.up != null && <span className="fm tone-idle" title="آپلود">↑{mbps(m.up)}</span>}
+            {m.up != null && <span className="fm tone-up" title="آپلود">↑{mbps(m.up)}</span>}
             {m.loss != null && m.loss > 0 && <span className="fm tone-bad" title="از‌دست‌رفت">{m.loss}٪</span>}
           </div>
         )}
 
-        <ScoreRing score={score} />
+        {result && <ScoreRing score={score} />}
 
-        <button
-          className="fcard-connect"
-          onClick={(e) => { e.stopPropagation(); onConnect(profile.id); }}
-          disabled={isActive}
-        >
-          {isActive ? 'متصل' : 'اتصال'}
-        </button>
+        {isActive ? (
+          <span className="fcard-connect is-spacer" aria-hidden="true">اتصال</span>
+        ) : (
+          <button
+            className="fcard-connect"
+            onClick={(e) => { e.stopPropagation(); onConnect(profile.id); }}
+          >
+            اتصال
+          </button>
+        )}
       </div>
 
       {expanded && (

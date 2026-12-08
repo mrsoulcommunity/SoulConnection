@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Icon from '../Icon.jsx';
 import ContextMenu from '../ContextMenu.jsx';
-import { useModalOpenFlag } from '../ModalShell.jsx';
+import useDialogChrome from '../../hooks/useDialogChrome.js';
 import * as engine from '../../finder/testEngine.js';
 import { countryOf } from '../../utils/geo.js';
+import { menuAnchor } from '../../utils/menuAnchor.js';
 import { PRIORITIES, priorityByKey, healthScore, extractMetrics, recommend } from '../../utils/score.js';
 import { MODES, loadPrefs, savePrefs, loadRecent, saveRecent } from './finderShared.js';
 import FinderToolbar from './FinderToolbar.jsx';
 import FinderTestBar from './FinderTestBar.jsx';
 import FinderCard from './FinderCard.jsx';
+import VirtualCards, { VIRTUALIZE_ABOVE, rowStride } from '../VirtualCards.jsx';
 import TestDashboard from './TestDashboard.jsx';
 
 // ---- The Smart Server Finder ----
@@ -39,15 +41,6 @@ import TestDashboard from './TestDashboard.jsx';
 //     do not: a stale country filter that hides everything looks exactly like
 //     a broken finder.
 
-const FOCUSABLE = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
 export default function ServerFinder({ profiles, subscriptions, activeProfileId, connectionState, onClose, onConnect, onToggleFavorite }) {
   const t = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
   const prefsRef = useRef(null);
@@ -71,23 +64,18 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   const searchRef = useRef(null);
   const listRef = useRef(null);
   const logRef = useRef(null);
-  const dialogRef = useRef(null);
-  // Captured during the first render, before the search input's autoFocus is
-  // committed -- same trick as ModalShell, and for the same reason: an effect
-  // runs too late to see who really had focus before the finder opened.
-  const restoreRef = useRef(undefined);
-  if (restoreRef.current === undefined) restoreRef.current = document.activeElement;
-  // Whether the press that is about to become a click STARTED on the backdrop
-  // (same guard as ModalShell). Without it, selecting text in the search box
-  // and releasing the mouse past the panel's edge counted as a backdrop click
-  // and closed the finder mid-thought.
-  const backdropPressRef = useRef(false);
 
-  useModalOpenFlag(true);
-  useEffect(() => () => {
-    const el = restoreRef.current;
-    if (el && el.isConnected && typeof el.focus === 'function') el.focus();
-  }, []);
+  // The modal flag, focus return, and the Tab trap -- shared with every other
+  // dialog in the app. `escape: false` because the finder answers Escape in its
+  // own layered window listener below (context menu, then dashboard, then the
+  // list), which has to see the key even when focus is nowhere inside the box.
+  // `refocusKey` re-seeds focus when the view flips, since the dashboard has no
+  // autoFocus field of its own.
+  const { boxRef: dialogRef, onKeyDown: handleTrapKeyDown, backdropProps } = useDialogChrome({
+    onClose,
+    escape: false,
+    refocusKey: view,
+  });
 
   useEffect(() => {
     savePrefs({ mode, priority, sortBy });
@@ -192,7 +180,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   const handleCardContext = useCallback((e, profile) => {
     e.preventDefault();
     setSelectedId(profile.id);
-    setCtxMenu({ x: e.clientX, y: e.clientY, profile });
+    setCtxMenu({ ...menuAnchor(e), profile });
   }, []);
   // A single-server retest stays in the list view: the card itself narrates
   // its phases, and yanking the user to the dashboard for one server made the
@@ -219,17 +207,37 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     [filtered, t.results]
   );
 
-  // Move the keyboard selection and keep it on screen. The cards are the
-  // direct children of the listbox, in `filtered` order, so index addressing
-  // is safe here.
+  // Move the keyboard selection and keep it on screen.
+  //
+  // Index-into-`children` addressing is gone: past VIRTUALIZE_ABOVE servers the
+  // listbox holds only the visible slice plus two spacers, so `children[next]`
+  // is either the wrong card or a spacer. The row is found by its own id
+  // instead -- and when it is not mounted at all, there is nothing to call
+  // scrollIntoView on, so the scroller is moved arithmetically to where the row
+  // will be. The window then recomputes on that scroll and the row appears.
   const moveSelection = useCallback((delta, absolute) => {
     if (!filtered.length) return;
     const cur = selIdx < 0 ? (delta > 0 ? -1 : filtered.length) : selIdx;
     const next = absolute != null
       ? Math.max(0, Math.min(filtered.length - 1, absolute))
       : Math.max(0, Math.min(filtered.length - 1, cur + delta));
-    setSelectedId(filtered[next].id);
-    listRef.current?.children[next]?.scrollIntoView({ block: 'nearest' });
+    const id = filtered[next].id;
+    setSelectedId(id);
+
+    const scroller = listRef.current;
+    if (!scroller) return;
+    const el = scroller.querySelector(`#fcard-${CSS.escape(String(id))}`);
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const stride = rowStride(scroller, '.fcard');
+    const top = next * stride;
+    // Land the row a little inside the edge it is entering from, so the
+    // selection never sits flush against the boundary with nothing after it.
+    scroller.scrollTop = delta < 0 || (absolute != null && next < cur)
+      ? Math.max(0, top - stride)
+      : Math.max(0, top - scroller.clientHeight + stride * 2);
   }, [filtered, selIdx]);
 
   // The one keyboard surface -- see the header note on layering.
@@ -289,51 +297,60 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     return () => window.removeEventListener('keydown', onKey);
   }, [filtered, selIdx, query, onClose, onConnect, onToggleFavorite, commitRecent, view, ctxMenu, moveSelection, handleCardExpand, handleRetest]);
 
-  // Focus trap: Tab cycles inside the finder. Escape is handled by the window
-  // listener above (it has to see the key even when nothing inside the dialog
-  // is focused), so only Tab is intercepted here.
-  const handleTrapKeyDown = useCallback((e) => {
-    if (e.key !== 'Tab') return;
-    const box = dialogRef.current;
-    if (!box) return;
-    const items = [...box.querySelectorAll(FOCUSABLE)]
-      .filter((el) => el.offsetParent !== null || el === document.activeElement);
-    if (!items.length) {
-      e.preventDefault();
-      return;
-    }
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  }, []);
-
-  // The dashboard view has no autoFocus field, so give the trap a starting
-  // point whenever the view flips and focus was left outside the dialog.
-  useEffect(() => {
-    const box = dialogRef.current;
-    if (!box || box.contains(document.activeElement)) return;
-    (box.querySelector(FOCUSABLE) || box).focus();
-  }, [view]);
-
   // Live log autoscroll.
   useEffect(() => {
     if (logOpen && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [t.logs.length, logOpen]);
 
   const handleSearchFocus = useCallback(() => setSearchFocused(true), []);
-  const handleSearchBlur = useCallback(() => setTimeout(() => setSearchFocused(false), 150), []);
+  // Deferred so a mousedown on a recent-search chip lands before the row is
+  // torn down. Tracked and cleared on unmount: closing the finder while the
+  // search box has focus used to leave this timer running against a component
+  // that no longer exists.
+  const blurTimerRef = useRef(null);
+  const handleSearchBlur = useCallback(() => {
+    if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    blurTimerRef.current = setTimeout(() => {
+      blurTimerRef.current = null;
+      setSearchFocused(false);
+    }, 150);
+  }, []);
+  useEffect(() => () => { if (blurTimerRef.current) clearTimeout(blurTimerRef.current); }, []);
   const handleQueryCommit = useCallback(() => commitRecent(query), [commitRecent, query]);
   const handlePickRecent = useCallback((r) => setQuery(r), []);
   const handleClearRecent = useCallback(() => { setRecent([]); saveRecent([]); }, []);
   const handleToggleAdv = useCallback(() => setAdvOpen((v) => !v), []);
   const handleToggleLog = useCallback(() => setLogOpen((v) => !v), []);
   const handleOpenDash = useCallback(() => setView('dash'), []);
+
+  // One renderer for both the plain and the windowed path, so a change to a
+  // card can never apply to only one of them. Every handler it closes over is
+  // already identity-stable, which is what keeps FinderCard's memo effective
+  // while a batch is emitting up to once per animation frame.
+  const renderFinderCard = useCallback((p) => (
+    <FinderCard
+      key={p.id}
+      profile={p}
+      sub={subsById[p.subId]}
+      result={t.results[p.id]}
+      selected={p.id === selectedId}
+      expanded={expandedId === p.id}
+      recommended={recommendation?.profile.id === p.id}
+      isActive={p.id === activeProfileId && connectionState === 'connected'}
+      priority={priority}
+      engineIdle={t.status === 'idle'}
+      onSelect={setSelectedId}
+      onExpand={handleCardExpand}
+      onConnect={handleCardConnect}
+      onFavorite={onToggleFavorite}
+      onRetest={handleRetest}
+      onContext={handleCardContext}
+    />
+  ), [
+    subsById, t.results, t.status, selectedId, expandedId, recommendation,
+    activeProfileId, connectionState, priority,
+    handleCardExpand, handleCardConnect, onToggleFavorite, handleRetest, handleCardContext,
+  ]);
 
   const eta = engine.etaMs();
   const progress = t.total ? Math.round((t.done / t.total) * 100) : 0;
@@ -360,14 +377,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   ] : null;
 
   return (
-    <div
-      className="finder-overlay"
-      onMouseDown={(e) => { backdropPressRef.current = e.target === e.currentTarget; }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && backdropPressRef.current) onClose();
-        backdropPressRef.current = false;
-      }}
-    >
+    <div className="finder-overlay" {...backdropProps}>
       <div
         ref={dialogRef}
         className={`finder ${view === 'dash' ? 'dash-mode' : ''}`}
@@ -442,7 +452,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
                   <span className="rec-title">
                     پیشنهاد برای «{priorityByKey(priority).label}»: {recommendation.profile.name || recommendation.profile.address}
                   </span>
-                  <span className="rec-sub">امتیاز سلامت {recommendation.score} از ۱۰۰ · بر پایه‌ی {testedCount} سرور تست‌شده</span>
+                  <span className="rec-sub">امتیاز سلامت {recommendation.score} از 100 · بر پایه‌ی {testedCount} سرور تست‌شده</span>
                 </div>
                 <button
                   className="btn primary mini"
@@ -483,30 +493,19 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
                     پاک کردن همه‌ی فیلترها
                   </button>
                 </div>
+              ) : filtered.length > VIRTUALIZE_ABOVE ? (
+                // `hostMode="scroller"`: the listbox IS the row column, and its
+                // children are the role="option" cards. Wrapping them would
+                // break that relationship, so the spacers become siblings.
+                <VirtualCards
+                  items={filtered}
+                  scrollRef={listRef}
+                  rowSelector=".fcard"
+                  hostMode="scroller"
+                  renderItem={renderFinderCard}
+                />
               ) : (
-                filtered.map((p) => {
-                  const r = t.results[p.id];
-                  return (
-                    <FinderCard
-                      key={p.id}
-                      profile={p}
-                      sub={subsById[p.subId]}
-                      result={r}
-                      selected={p.id === selectedId}
-                      expanded={expandedId === p.id}
-                      recommended={recommendation?.profile.id === p.id}
-                      isActive={p.id === activeProfileId && connectionState === 'connected'}
-                      priority={priority}
-                      engineIdle={t.status === 'idle'}
-                      onSelect={setSelectedId}
-                      onExpand={handleCardExpand}
-                      onConnect={handleCardConnect}
-                      onFavorite={onToggleFavorite}
-                      onRetest={handleRetest}
-                      onContext={handleCardContext}
-                    />
-                  );
-                })
+                filtered.map(renderFinderCard)
               )}
             </div>
 
@@ -514,7 +513,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
               <div className="live-log mono" ref={logRef}>
                 {t.logs.slice(-60).map((l, i) => (
                   <div key={i} className={`log-line tone-${l.tone}`}>
-                    <span className="log-t">{new Date(l.t).toLocaleTimeString('fa-IR')}</span>
+                    <span className="log-t">{new Date(l.t).toLocaleTimeString('fa-IR-u-nu-latn')}</span>
                     {l.msg}
                   </div>
                 ))}

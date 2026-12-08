@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import Icon from './Icon.jsx';
+import SelectMenu from './SelectMenu.jsx';
 import { Section } from './settingsPrimitives.jsx';
 
 // ---- Adaptive Shield (Settings ▸ سپر تطبیقی) -------------------------------
@@ -171,9 +172,15 @@ export default function ShieldPanel({ shield, mode, progress, onTune, onCancel, 
           <label className="setting-label" htmlFor={modeId}>نحوه‌ی کار سپر</label>
           <span className="setting-hint" id={modeHintId}>{SHIELD_MODES.find((m) => m.value === activeMode)?.hint || ''}</span>
         </div>
-        <select className="setting-select" id={modeId} aria-describedby={modeHintId} value={activeMode} onChange={(e) => onModeChange(e.target.value)}>
-          {SHIELD_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-        </select>
+        <SelectMenu
+          className="setting-select"
+          id={modeId}
+          ariaLabel="نحوه‌ی کار سپر"
+          ariaDescribedBy={modeHintId}
+          value={activeMode}
+          options={SHIELD_MODES}
+          onChange={onModeChange}
+        />
       </div>
 
       {activeMode === 'manual' && (
@@ -182,15 +189,15 @@ export default function ShieldPanel({ shield, mode, progress, onTune, onCancel, 
             <label className="setting-label" htmlFor={manualId}>روش ثابت</label>
             <span className="setting-hint" id={manualHintId}>برای همه‌ی سرورها اعمال می‌شود</span>
           </div>
-          <select
+          <SelectMenu
             className="setting-select"
             id={manualId}
-            aria-describedby={manualHintId}
+            ariaLabel="روش ثابت"
+            ariaDescribedBy={manualHintId}
             value={shield?.manualKey || 'off'}
-            onChange={(e) => onManualKeyChange(e.target.value)}
-          >
-            {SHIELD_PROFILES.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-          </select>
+            options={SHIELD_PROFILES.map((p) => ({ value: p.key, label: p.label }))}
+            onChange={onManualKeyChange}
+          />
         </div>
       )}
     </Section>

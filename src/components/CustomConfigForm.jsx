@@ -1,4 +1,5 @@
 import React, { cloneElement, useId, useRef, useState } from 'react';
+import SelectMenu from './SelectMenu.jsx';
 
 const PROTOCOLS = [
   { value: 'vless', label: 'VLESS' },
@@ -93,12 +94,15 @@ function Field({ label, children, hint, span }) {
   // Only a real form control can be pointed at. One field wraps its own
   // <label> around a checkbox and already names itself; giving that an
   // htmlFor would aim a label at a label.
+  const isSelectMenu = React.isValidElement(children) && children.type === SelectMenu;
   const labelable = React.isValidElement(children)
-    && ['input', 'select', 'textarea'].includes(children.type);
+    && (['input', 'select', 'textarea'].includes(children.type) || isSelectMenu);
   const control = labelable
     ? cloneElement(children, {
       id: children.props.id || id,
-      'aria-describedby': hint ? hintId : children.props['aria-describedby'],
+      ...(isSelectMenu
+        ? { ariaDescribedBy: hint ? hintId : children.props.ariaDescribedBy, ariaLabel: label }
+        : { 'aria-describedby': hint ? hintId : children.props['aria-describedby'] }),
     })
     : children;
 
@@ -148,7 +152,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
   function validateClientSide() {
     if (!fields.address.trim()) return 'آدرس سرور را وارد کن';
     const port = Number(fields.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return 'پورت باید بین ۱ تا ۶۵۵۳۵ باشد';
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return 'پورت باید بین 1 تا 65535 باشد';
     if (isVmessOrVless) {
       const uuidRe = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
       if (!uuidRe.test(fields.uuid.trim())) return 'UUID نامعتبر است (فرمت: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)';
@@ -178,12 +182,16 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
   }
 
   return (
-    <div className="custom-config-form">
-      <Group title="نوع کانفیگ">
+    <div className="custom-config-wrap">
+      <div className="custom-config-form">
+        <Group title="نوع کانفیگ">
         <Field label="پروتکل">
-          <select className="setting-select" value={protocol} onChange={(e) => set({ protocol: e.target.value, security: e.target.value === 'vmess' && security === 'reality' ? 'tls' : security })}>
-            {PROTOCOLS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
+          <SelectMenu
+            className="setting-select"
+            value={protocol}
+            options={PROTOCOLS}
+            onChange={(val) => set({ protocol: val, security: val === 'vmess' && security === 'reality' ? 'tls' : security })}
+          />
         </Field>
         <Field label="نام (اختیاری)">
           <input className="mono" value={fields.name} placeholder="نام دلخواه برای این سرور" onChange={(e) => set({ name: e.target.value })} />
@@ -211,18 +219,24 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
               <input className="mono" type="number" min={0} value={fields.alterId} onChange={(e) => set({ alterId: e.target.value })} />
             </Field>
             <Field label="Security (رمزنگاری)">
-              <select className="setting-select" value={fields.scy} onChange={(e) => set({ scy: e.target.value })}>
-                {['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none'].map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
+              <SelectMenu
+                className="setting-select"
+                value={fields.scy}
+                options={['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none']}
+                onChange={(val) => set({ scy: val })}
+              />
             </Field>
           </>
         )}
         {protocol === 'vless' && (
           <>
             <Field label="Flow">
-              <select className="setting-select" value={fields.flow} onChange={(e) => set({ flow: e.target.value })}>
-                {VLESS_FLOWS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
-              </select>
+              <SelectMenu
+                className="setting-select"
+                value={fields.flow}
+                options={VLESS_FLOWS}
+                onChange={(val) => set({ flow: val })}
+              />
             </Field>
             <Field label="Encryption">
               <input className="mono" value={fields.encryption} placeholder="none" onChange={(e) => set({ encryption: e.target.value })} />
@@ -237,9 +251,12 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
         {protocol === 'shadowsocks' && (
           <>
             <Field label="روش رمزنگاری (Method)">
-              <select className="setting-select" value={fields.method} onChange={(e) => set({ method: e.target.value })}>
-                {SS_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
+              <SelectMenu
+                className="setting-select"
+                value={fields.method}
+                options={SS_METHODS}
+                onChange={(val) => set({ method: val })}
+              />
             </Field>
             <Field label="رمز عبور">
               <input className="mono" type="text" value={fields.password} onChange={(e) => set({ password: e.target.value })} />
@@ -249,13 +266,13 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
       </Group>
 
       {protocol !== 'shadowsocks' && (
-        <Group title="حمل و نقل (Transport)">
+        <Group title="انتقال و شبکه">
           <Field label="Network Type">
-            <select
+            <SelectMenu
               className="setting-select"
               value={network}
-              onChange={(e) => {
-                const next = e.target.value;
+              options={NETWORKS}
+              onChange={(next) => {
                 // Switching to a transport Reality cannot ride has to move the
                 // security field with it, or the select would show "TLS" while
                 // the state still said "reality" and the save would fail.
@@ -266,15 +283,16 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
                   security: security === 'reality' && !keepsReality ? 'tls' : security,
                 });
               }}
-            >
-              {NETWORKS.map((n) => <option key={n.value} value={n.value}>{n.label}</option>)}
-            </select>
+            />
           </Field>
           {showHeaderType && (
             <Field label="Header Type">
-              <select className="setting-select" value={fields.headerType} onChange={(e) => set({ headerType: e.target.value })}>
-                {(network === 'tcp' ? TCP_HEADERS : KCP_HEADERS).map((h) => <option key={h.value} value={h.value}>{h.label}</option>)}
-              </select>
+              <SelectMenu
+                className="setting-select"
+                value={fields.headerType}
+                options={network === 'tcp' ? TCP_HEADERS : KCP_HEADERS}
+                onChange={(val) => set({ headerType: val })}
+              />
             </Field>
           )}
           {showServiceName && (
@@ -298,9 +316,12 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
       {protocol !== 'shadowsocks' && (
         <Group title="امنیت">
           <Field label="Security">
-            <select className="setting-select" value={security} onChange={(e) => set({ security: e.target.value })}>
-              {securityOptions.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-            </select>
+            <SelectMenu
+              className="setting-select"
+              value={security}
+              options={securityOptions}
+              onChange={(val) => set({ security: val })}
+            />
           </Field>
           {(showTls || showReality) && (
             <Field label="SNI">
@@ -343,8 +364,9 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
       )}
 
       {error && <div className="error-msg" role="alert" tabIndex={-1} ref={errorRef}>{error}</div>}
+      </div>
 
-      <div className="row">
+      <div className="row custom-config-foot">
         <button className="btn" onClick={onCancel}>انصراف</button>
         <button className="btn primary" onClick={handleSubmit} disabled={loading}>
           {loading ? 'در حال افزودن…' : 'افزودن کانفیگ'}

@@ -50,7 +50,10 @@ function StatusBar({
     };
   }, [connected, connectedAt]);
 
-  const duration = connected && connectedAt ? formatDuration(now - connectedAt) : null;
+  // Clamped: `now` is only refreshed by the ticker above, so on the first render
+  // after a connect it is still older than `connectedAt` and the rail showed
+  // "-3:-1".
+  const duration = connected && connectedAt ? formatDuration(Math.max(0, now - connectedAt)) : null;
 
   // Live tunnel latency once connected; the last manual ping of the
   // selected server otherwise, so the rail is never empty for no reason.
@@ -68,7 +71,7 @@ function StatusBar({
   const blocking = !!killSwitchBlocking && !connected;
 
   return (
-    <footer className="status-rail">
+    <footer className={`status-rail ${connected ? 'live' : ''}`}>
       <div className="rail-seg">
         <span className="rail-label">وضعیت</span>
         <span className="rail-value">
@@ -80,18 +83,20 @@ function StatusBar({
       <div className="rail-seg grow">
         <span className="rail-label">سرور</span>
         <span className="rail-value" title={activeProfile ? `${activeProfile.address}:${activeProfile.port}` : undefined}>
-          {activeProfile ? (activeProfile.name || activeProfile.address) : '—'}
+          <span className={`rail-name ${activeProfile ? '' : 'is-empty'}`}>
+            {activeProfile ? (activeProfile.name || activeProfile.address) : '—'}
+          </span>
         </span>
       </div>
 
       <div className="rail-seg">
         <span className="rail-label">پینگ</span>
-        <span className={`rail-value mono tone-${toneForMs(ping)}`}>{pingText}</span>
+        <span className={`rail-value mono tone-${toneForMs(ping)} ${ping == null && !connected ? 'is-empty' : ''}`}>{pingText}</span>
       </div>
 
       <div className="rail-seg">
         <span className="rail-label">سرعت</span>
-        <span className="rail-value mono">
+        <span className={`rail-value mono ${!(connected && traffic) ? 'is-empty' : ''}`}>
           {connected && traffic ? (
             <>
               <span className="speed-down">
@@ -109,14 +114,14 @@ function StatusBar({
 
       <div className="rail-seg optional">
         <span className="rail-label">مصرف نشست</span>
-        <span className="rail-value mono">
+        <span className={`rail-value mono ${!(connected && traffic) ? 'is-empty' : ''}`}>
           {connected && traffic ? formatBytes(traffic.sessionTotal) : '—'}
         </span>
       </div>
 
       <div className="rail-seg">
         <span className="rail-label">مدت اتصال</span>
-        <span className="rail-value mono">{duration ?? '—'}</span>
+        <span className={`rail-value mono ${!duration ? 'is-empty' : ''}`}>{duration ?? '—'}</span>
       </div>
 
       {/* Always mounted, for two reasons. An aria-live region has to exist in

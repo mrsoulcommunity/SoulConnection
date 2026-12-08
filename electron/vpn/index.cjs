@@ -20,6 +20,7 @@ const { Telemetry } = require('./telemetry.cjs');
 const { TunnelStatusTracker } = require('./tunnelStatus.cjs');
 const { KillSwitchGuard } = require('./killSwitchGuard.cjs');
 const { ReconnectPolicy } = require('./reconnect.cjs');
+const { describeConnectError } = require('./connectError.cjs');
 
 const { XrayProcess } = require('../lib/xrayProcess.cjs');
 const { TunNetwork } = require('../lib/tunNetwork.cjs');
@@ -205,6 +206,10 @@ function createVpnCore(deps) {
     getShieldKey: deps.getShieldKey,
     getFailoverCandidates: deps.getFailoverCandidates,
     selectOnReconnect: deps.selectOnReconnect,
+    // One line of history per finished tunnel. The core measures it; what a
+    // valid entry is lives in lib/sessionLog.cjs and where it is kept is
+    // main.cjs's business, so it is passed straight through.
+    recordSession: deps.recordSession,
 
     findFreePort,
     proxyPing,
@@ -225,15 +230,10 @@ function createVpnCore(deps) {
     log,
   });
 
-  // Platform wording for the two failures a user can actually do something
-  // about. Everything else is passed through with the message xray gave.
-  core.describeConnectError = (err, mode) => {
-    if (mode === 'tun' && /access is denied/i.test(err.message || '')) {
-      return new Error('حالت تانل نیاز به اجرای برنامه با دسترسی مدیر (Administrator) دارد');
-    }
-    if (err.code === 'ENOENT') return new Error(MISSING_XRAY);
-    return err;
-  };
+  // Turning a raw xray failure into a sentence the user can act on lives in
+  // connectError.cjs -- pure, and therefore testable without Windows, xray or
+  // a network, which is the rule the rest of vpn/ already follows.
+  core.describeConnectError = (err, mode) => describeConnectError(err, mode, MISSING_XRAY);
 
   return core;
 }

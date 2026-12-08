@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { Section, Toggle, TextField, PasswordField, PortField, BypassField, isValidHost } from './settingsPrimitives.jsx';
 import { ConfirmModal } from './ManageModals.jsx';
@@ -46,13 +46,17 @@ function ProxyLogFeed({ logs }) {
   if (!logs.length) {
     return <div className="net-log-empty">هنوز رویدادی ثبت نشده — پس از اتصال به یک سرور، لاگ‌های زنده‌ی پروکسی اینجا نمایش داده می‌شوند.</div>;
   }
+  // `l.seq` (assigned once, on arrival) rather than the array index: the feed
+  // is a sliding window, so every index shifts as a line arrives and React
+  // rebuilds all eighty rows instead of appending one -- visible as the whole
+  // feed flickering on every event during a busy connect.
   return (
     <div className="feed net-log-feed" ref={ref}>
-      {logs.slice(-80).map((l, i) => (
-        <div key={`${l.t}-${i}`} className="feed-line">
+      {logs.slice(-80).map((l) => (
+        <div key={l.seq} className="feed-line net-log-line">
           <span className="feed-dot" aria-hidden="true" />
+          <span className="feed-t mono">{new Date(l.t).toLocaleTimeString('fa-IR-u-nu-latn', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
           <span className="feed-msg mono">{l.text}</span>
-          <span className="feed-t mono">{new Date(l.t).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
         </div>
       ))}
     </div>
@@ -131,16 +135,31 @@ export default function NetworkSettings({
   const portsLocked = connectionState !== 'disconnected';
   const localProxyRunning = connectionState === 'connected';
 
+  // Log lines carry no id of their own, and two events can share a millisecond,
+  // so identity is minted here -- once, on arrival -- and the feed keys on it.
+  const seqRef = useRef(0);
+  const stamp = useCallback((entry) => ({ ...entry, seq: (seqRef.current += 1) }), []);
+
   useEffect(() => {
     let cancelled = false;
-    window.soul.getRecentProxyLogs?.().then((initial) => { if (!cancelled) setLogs(initial || []); }).catch(() => {});
+    window.soul.getRecentProxyLogs?.()
+      .then((initial) => { if (!cancelled) setLogs((initial || []).map(stamp)); })
+      .catch(() => {});
     const off = window.soul.onProxyLog?.((entry) => {
-      setLogs((prev) => [...prev, entry].slice(-300));
+      setLogs((prev) => [...prev, stamp(entry)].slice(-300));
     });
     return () => { cancelled = true; off && off(); };
-  }, []);
+  }, [stamp]);
+
+  // The "back to idle" timer has to be cancellable: leaving the Settings tab
+  // (or switching protocol) three seconds after a test used to leave it running
+  // against a component that had gone, and firing it would resurrect an idle
+  // state over whatever the user had started since.
+  const resetTimers = useRef({});
+  useEffect(() => () => { Object.values(resetTimers.current).forEach(clearTimeout); }, []);
 
   async function handleTest(p) {
+    if (resetTimers.current[p]) clearTimeout(resetTimers.current[p]);
     setTestState((s) => ({ ...s, [p]: { status: 'testing' } }));
     try {
       const res = await window.soul.testProxyConnection(p);
@@ -148,7 +167,10 @@ export default function NetworkSettings({
     } catch (err) {
       setTestState((s) => ({ ...s, [p]: { status: 'fail', message: err.message } }));
     } finally {
-      setTimeout(() => setTestState((s) => ({ ...s, [p]: { status: 'idle' } })), 3000);
+      resetTimers.current[p] = setTimeout(() => {
+        delete resetTimers.current[p];
+        setTestState((s) => ({ ...s, [p]: { status: 'idle' } }));
+      }, 3000);
     }
   }
 
@@ -312,7 +334,7 @@ export default function NetworkSettings({
             <span className="setting-label">بازنشانی همه‌ی تنظیمات شبکه</span>
             {/* `bdi` isolates the Latin run: written inline in RTL text it was
                 reordered across the line break and rendered as «I/Host/Port». */}
-            <span className="setting-hint error">
+            <span className="setting-hint">
               آدرس، پورت و احراز هویت هر دو پروتکل (<bdi>SOCKS5</bdi> و <bdi>HTTP</bdi>) و لیست <bdi>bypass</bdi> به حالت پیش‌فرض برمی‌گردند
             </span>
           </div>

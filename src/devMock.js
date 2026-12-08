@@ -10,7 +10,7 @@ let profiles = [
   { id: 'p1', name: 'Tokyo — NTT Premium', address: 'jp1.soulnet.dev', port: 443, protocol: 'vless', network: 'ws', security: 'tls', subId: 's1', totalBytes: 4.2e9, favorite: true, lastUsedAt: Date.now() - 3600e3, link: 'vless://uuid-p1@jp1.soulnet.dev:443?type=ws&security=tls#Tokyo-NTT-Premium' },
   { id: 'p2', name: 'Frankfurt — Hetzner', address: 'de2.soulnet.dev', port: 8443, protocol: 'vmess', network: 'ws', security: 'tls', subId: 's1', totalBytes: 1.1e9, link: 'vmess://eyJhZGQiOiJkZTIuc291bG5ldC5kZXYiLCJwb3J0Ijo4NDQzfQ==' },
   { id: 'p3', name: 'Helsinki — Reality', address: 'fi1.soulnet.dev', port: 443, protocol: 'vless', network: 'tcp', security: 'reality', subId: 's1', totalBytes: 0, link: 'vless://uuid-p3@fi1.soulnet.dev:443?type=tcp&security=reality#Helsinki-Reality' },
-  { id: 'p4', name: '🇵🇱 Warsaw — Trojan', address: 'pl3.soulnet.dev', port: 2053, protocol: 'trojan', network: 'grpc', security: 'tls', subId: 's2', totalBytes: 6.4e8, link: 'trojan://pass-p4@pl3.soulnet.dev:2053?type=grpc&security=tls#Warsaw-Trojan' },
+  { id: 'p4', name: 'Warsaw — Trojan', address: 'pl3.soulnet.dev', port: 2053, protocol: 'trojan', network: 'grpc', security: 'tls', subId: 's2', totalBytes: 6.4e8, link: 'trojan://pass-p4@pl3.soulnet.dev:2053?type=grpc&security=tls#Warsaw-Trojan' },
   { id: 'p5', name: 'Istanbul — Direct', address: 'tr1.soulnet.dev', port: 443, protocol: 'shadowsocks', network: 'tcp', security: 'none', subId: 's2', totalBytes: 0, link: 'ss://YWVzLTI1Ni1nY206cGFzcw==@tr1.soulnet.dev:443#Istanbul-Direct' },
   { id: 'p6', name: 'خانگی — سرور شخصی', address: '91.108.4.12', port: 8080, protocol: 'vless', network: 'ws', security: 'tls', subId: null, totalBytes: 2.3e10, favorite: true, link: 'vless://uuid-p6@91.108.4.12:8080?type=ws&security=tls#خانگی' },
   { id: 'p7', name: 'US Dallas — Reality', address: 'us4.soulnet.dev', port: 443, protocol: 'vless', network: 'tcp', security: 'reality', subId: 's1', totalBytes: 0, link: 'vless://uuid-p7@us4.soulnet.dev:443?type=tcp&security=reality#US-Dallas-Reality' },
@@ -18,10 +18,94 @@ let profiles = [
   { id: 'p9', name: 'Singapore — Edge', address: 'sg2.soulnet.dev', port: 443, protocol: 'trojan', network: 'ws', security: 'tls', subId: 's2', totalBytes: 0, link: 'trojan://pass-p9@sg2.soulnet.dev:443?type=ws&security=tls#Singapore-Edge' },
 ];
 
-const subscriptions = [
-  { id: 's1', name: 'SoulNet Premium', lastUpdated: Date.now() - 42 * 60000, url: 'https://sub.soulnet.dev/premium/abc123', configCount: 5 },
-  { id: 's2', name: 'بکاپ رایگان', lastUpdated: Date.now() - 26 * 3600000, url: 'https://sub.soulnet.dev/free/xyz789', configCount: 3 },
+// Mirrors main.cjs's patchProfile: a new array AND a new object for the row
+// that changed, because the cards are React.memo'd on the profile object.
+function replaceProfile(id, patch) {
+  profiles = profiles.map((p) => (p.id === id ? { ...p, ...patch } : p));
+  return profiles;
+}
+
+let subscriptions = [
+  {
+    id: 's1',
+    name: 'SoulNet Premium',
+    lastUpdated: Date.now() - 42 * 60000,
+    url: 'https://sub.soulnet.dev/premium/abc123',
+    configCount: 5,
+    usage: {
+      uploadBytes: 12.4 * 1024 ** 3,
+      downloadBytes: 74.2 * 1024 ** 3,
+      totalBytes: 150 * 1024 ** 3,
+      expireAt: Date.now() + 18 * 86400000,
+    },
+  },
+  {
+    id: 's2',
+    name: 'SoulTunnel',
+    lastUpdated: Date.now() - 26 * 3600000,
+    url: 'https://sub.soulnet.dev/free/xyz789',
+    configCount: 3,
+    usage: {
+      uploadBytes: 94.12 * 1024 ** 3,
+      downloadBytes: 750 * 1024 ** 3,
+      totalBytes: 0,
+      expireAt: null,
+    },
+  },
 ];
+
+// ---- The list the app is actually used with ----
+//
+// Nine servers is enough to lay out a sidebar and nothing like what this app
+// runs against: a real subscription is hundreds of entries, and the sidebar,
+// the Server Finder and the ping sweep all behave differently at that size.
+// Without a way to produce one, every performance claim about those screens is
+// a guess -- so `?bulk=N` mints N synthetic servers across a third
+// subscription. Dev harness only; devMock is never bundled into the app.
+//
+//     http://localhost:5173/?bulk=800
+const BULK_COUNT = (() => {
+  try {
+    const n = Number(new URLSearchParams(location.search).get('bulk'));
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 20000) : 0;
+  } catch { return 0; }
+})();
+
+if (BULK_COUNT) {
+  const CITIES = ['Tokyo', 'Osaka', 'Seoul', 'Singapore', 'Mumbai', 'Dubai', 'Istanbul', 'Warsaw',
+    'Frankfurt', 'Amsterdam', 'Paris', 'London', 'Dublin', 'Reykjavik', 'Helsinki', 'Stockholm',
+    'Toronto', 'New York', 'Dallas', 'Los Angeles', 'São Paulo', 'Sydney'];
+  const PROTOS = ['vless', 'vmess', 'trojan', 'shadowsocks'];
+  const NETS = ['tcp', 'ws', 'grpc', 'h2'];
+  const SECS = ['tls', 'reality', 'none'];
+  subscriptions.push({
+    id: 's3',
+    name: `فهرست بزرگ (${BULK_COUNT} سرور)`,
+    lastUpdated: Date.now() - 5 * 60000,
+    url: 'https://sub.soulnet.dev/bulk/perf-harness',
+    configCount: BULK_COUNT,
+  });
+  const bulk = [];
+  for (let i = 0; i < BULK_COUNT; i++) {
+    const city = CITIES[i % CITIES.length];
+    const protocol = PROTOS[i % PROTOS.length];
+    const host = `${city.toLowerCase().replace(/[^a-z]/g, '')}${(i % 97) + 1}.bulk.soulnet.dev`;
+    bulk.push({
+      id: `bulk-${i}`,
+      name: `${city} #${Math.floor(i / CITIES.length) + 1} — ${protocol.toUpperCase()}`,
+      address: host,
+      port: 443 + (i % 5) * 1000,
+      protocol,
+      network: NETS[i % NETS.length],
+      security: SECS[i % SECS.length],
+      subId: 's3',
+      totalBytes: i % 4 === 0 ? (i % 900) * 1e6 : 0,
+      favorite: i % 53 === 0,
+      link: `${protocol}://bulk-${i}@${host}:443#${encodeURIComponent(city)}`,
+    });
+  }
+  profiles = profiles.concat(bulk);
+}
 
 const DEFAULT_SETTINGS = {
   launchOnStartup: false,
@@ -47,6 +131,7 @@ const DEFAULT_SETTINGS = {
   customBypass: '',
   routingMode: 'smart',
   lanDirect: true,
+  sessionHistoryEnabled: true,
   autoSelectBestServer: false,
   failoverEnabled: true,
   failoverMode: 'balanced',
@@ -218,7 +303,7 @@ export function installDevMock() {
     bytesPerSecond: 0,
     etaSeconds: null,
     filePath: null,
-    folder: 'C:\\Users\\you\\AppData\\Local\\Programs\\Soul Connection\\Updates',
+    folder: 'C:\\Users\\you\\AppData\\Roaming\\Soul Connection\\Updates',
     canInstall: true,
     autoInstallAt: null,
     autoInstallDelayMs: 15000,
@@ -324,11 +409,17 @@ export function installDevMock() {
   // Mirrors the real sequence (probing -> ok, then periodic re-checks) so the
   // panel's skeleton, pulse and "checked N seconds ago" can all be seen in a
   // plain browser. The real thing measures this from outside the machine.
-  const MOCK_EXITS = [
-    { ip: '185.199.108.153', countryCode: 'DE', city: 'Frankfurt', isp: 'Hetzner Online GmbH', source: 'ip-api.com' },
-    { ip: '45.87.212.19', countryCode: 'NL', city: 'Amsterdam', isp: 'Serverius Holding B.V.', source: 'ip-api.com' },
-    { ip: '141.98.118.70', countryCode: 'FI', city: 'Helsinki', isp: 'Hetzner Online GmbH', source: 'ipinfo.io' },
-  ];
+  const MOCK_EXITS = {
+    p1: { ip: '103.214.168.42', countryCode: 'JP', city: 'Tokyo', isp: 'NTT Communications', source: 'ip-api.com' },
+    p2: { ip: '185.199.108.153', countryCode: 'DE', city: 'Frankfurt', isp: 'Hetzner Online GmbH', source: 'ip-api.com' },
+    p3: { ip: '141.98.118.70', countryCode: 'FI', city: 'Helsinki', isp: 'Hetzner Online GmbH', source: 'ipinfo.io' },
+    p4: { ip: '91.228.197.14', countryCode: 'PL', city: 'Warsaw', isp: 'OVH Sp. z o.o.', source: 'ip-api.com' },
+    p5: { ip: '185.86.14.90', countryCode: 'TR', city: 'Istanbul', isp: 'TurkNet Iletisim', source: 'ip-api.com' },
+    p7: { ip: '104.244.76.19', countryCode: 'US', city: 'Dallas', isp: 'FranTech Solutions', source: 'ipinfo.io' },
+    p8: { ip: '45.87.212.19', countryCode: 'NL', city: 'Amsterdam', isp: 'Serverius Holding B.V.', source: 'ip-api.com' },
+    p9: { ip: '103.152.220.8', countryCode: 'SG', city: 'Singapore', isp: 'DigitalOcean, LLC', source: 'ip-api.com' },
+  };
+  const DEFAULT_EXIT = { ip: '185.199.108.153', countryCode: 'DE', city: 'Frankfurt', isp: 'Hetzner Online GmbH', source: 'ip-api.com' };
   const MOCK_BASELINE_IP = '2.178.44.91';
   let tunnelStatus = { phase: 'idle' };
   let tunnelTimer = null;
@@ -337,9 +428,9 @@ export function installDevMock() {
 
   async function probeTunnel() {
     setTunnel({ phase: tunnelStatus.ip ? 'refreshing' : 'probing', message: null });
-    await new Promise((r) => setTimeout(r, rnd(700, 1600)));
+    await new Promise((r) => setTimeout(r, rnd(500, 1100)));
     if (state.connectionState !== 'connected') return tunnelStatus;
-    const exit = MOCK_EXITS[Math.floor(Math.random() * MOCK_EXITS.length)];
+    const exit = MOCK_EXITS[state.activeProfileId] || DEFAULT_EXIT;
     setTunnel({
       phase: 'ok', ...exit, family: 4, country: null, asn: null,
       checkedAt: Date.now(), baselineIp: MOCK_BASELINE_IP, matchesServer: false, message: null,
@@ -397,7 +488,90 @@ export function installDevMock() {
     }, 3000);
   }
 
+  // ---- session history ----
+  //
+  // Mirrors electron/lib/sessionLog.cjs closely enough for the screen to
+  // behave realistically in the browser: newest first, the same entry shape,
+  // the same seven zero-filled columns. The REAL arithmetic lives in the main
+  // process and is never bundled here -- a summary is always what main
+  // answered, which is why this stub computes one at all rather than shipping
+  // a frozen snapshot that could never show a session being added.
+  //
+  // Seeded with a week of plausible history, because an empty screen is the
+  // one state that needs no design work and the one state that never happens
+  // to a real user.
+  const HISTORY_REASONS = ['user', 'user', 'drop', 'switch', 'failover', 'user'];
+  let sessionHistory = (() => {
+    const out = [];
+    const now = Date.now();
+    for (let i = 0; i < 22; i++) {
+      const profile = profiles[i % Math.min(profiles.length, 6)];
+      const startedAt = now - i * rnd(2.5, 9) * 3600e3;
+      const lengthMs = rnd(4, 190) * 60e3;
+      out.push({
+        profileId: profile.id,
+        name: profile.name,
+        startedAt,
+        endedAt: startedAt + lengthMs,
+        uplink: rnd(2e6, 9e7),
+        downlink: rnd(4e7, 2.4e9),
+        mode: i % 5 === 0 ? 'tun' : 'proxy',
+        reason: HISTORY_REASONS[i % HISTORY_REASONS.length],
+      });
+    }
+    return out.sort((a, b) => b.startedAt - a.startedAt);
+  })();
+
+  const startOfDay = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+  function mockSummarize(sessions, days = 7) {
+    const columns = [];
+    let cursor = startOfDay(Date.now());
+    for (let i = 0; i < days; i++) {
+      columns.unshift({ at: cursor, bytes: 0, ms: 0, count: 0 });
+      const d = new Date(cursor);
+      d.setDate(d.getDate() - 1);
+      cursor = startOfDay(d.getTime());
+    }
+    const index = new Map(columns.map((c) => [c.at, c]));
+    const servers = new Map();
+    let bytes = 0; let ms = 0; let count = 0; let allTimeBytes = 0;
+    for (const s of sessions) {
+      const moved = s.uplink + s.downlink;
+      allTimeBytes += moved;
+      const column = index.get(startOfDay(s.startedAt));
+      if (!column) continue;
+      const length = s.endedAt - s.startedAt;
+      column.bytes += moved; column.ms += length; column.count += 1;
+      bytes += moved; ms += length; count += 1;
+      const key = s.profileId || s.name;
+      const server = servers.get(key) || { profileId: s.profileId, name: s.name, bytes: 0, ms: 0, count: 0 };
+      server.bytes += moved; server.ms += length; server.count += 1;
+      servers.set(key, server);
+    }
+    const busiest = columns.filter((c) => c.bytes > 0).sort((a, b) => b.bytes - a.bytes)[0] || null;
+    return {
+      days: columns,
+      bytes,
+      ms,
+      count,
+      busiest: busiest ? { at: busiest.at, bytes: busiest.bytes } : null,
+      topServers: [...servers.values()].sort((a, b) => b.bytes - a.bytes).slice(0, 5),
+      allTimeBytes,
+      stored: sessions.length,
+    };
+  }
+
+  const historySnapshot = () => ({
+    enabled: !!settings.sessionHistoryEnabled,
+    sessions: sessionHistory.slice(0, 40),
+    summary: mockSummarize(sessionHistory),
+  });
+
   window.soul = {
+    historyGet: async () => historySnapshot(),
+    historyClear: async () => { sessionHistory = []; return historySnapshot(); },
+
     listProfiles: async () => ({
       profiles, subscriptions, ...state,
       settings,
@@ -534,6 +708,21 @@ export function installDevMock() {
       emitState();
       await new Promise((r) => setTimeout(r, 700));
       stopTelemetry();
+      // Mirrors the core's _detachSubsystems: one line of history per finished
+      // tunnel, written from what the session moved, gated on the setting.
+      if (settings.sessionHistoryEnabled && state.connectedAt) {
+        const profile = profiles.find((p) => p.id === state.activeProfileId);
+        sessionHistory = [{
+          profileId: state.activeProfileId,
+          name: (profile && profile.name) || 'بدون نام',
+          startedAt: state.connectedAt,
+          endedAt: Date.now(),
+          uplink: sessionTotal * 0.12,
+          downlink: sessionTotal * 0.88,
+          mode: state.connectionMode === 'tun' ? 'tun' : 'proxy',
+          reason: 'user',
+        }, ...sessionHistory].slice(0, 200);
+      }
       // Mirrors the real controller: the proxy comes off the machine because
       // its port is about to die, but the user's INTENT survives -- so the next
       // connect puts it straight back instead of silently resetting the toggle.
@@ -604,23 +793,67 @@ export function installDevMock() {
       profiles = [...profiles, profile];
       return profile;
     },
-    refreshSubscription: async () => { await new Promise((r) => setTimeout(r, 900)); return { profiles: [] }; },
-    refreshAllSubscriptions: async () => { await new Promise((r) => setTimeout(r, 900)); },
-    deleteSubscription: async () => profiles,
-    deleteProfile: async (id) => profiles.filter((p) => p.id !== id),
+    refreshSubscription: async (id) => {
+      await new Promise((r) => setTimeout(r, 900));
+      const sub = subscriptions.find((s) => s.id === id);
+      if (sub) sub.lastUpdated = Date.now();
+      return { subscription: sub, profiles: profiles.filter((p) => p.subId === id) };
+    },
+    // Answers with the real shape -- one entry per subscription, a failure
+    // carrying `error` rather than rejecting -- because the toast that reads
+    // this counts the failures. A bare `undefined` here let the renderer's
+    // "everything updated" path go untested in the browser harness, which is
+    // exactly the divergence devMock exists to prevent. The second group is
+    // made to fail on purpose so the partial-failure wording is reachable.
+    refreshAllSubscriptions: async () => {
+      await new Promise((r) => setTimeout(r, 900));
+      return subscriptions.map((sub, i) => (i === 1
+        ? { subscription: sub, error: 'دریافت ساب‌اسکریپشن ناموفق بود (کد 403)' }
+        : { subscription: Object.assign(sub, { lastUpdated: Date.now() }), profiles: profiles.filter((p) => p.subId === sub.id) }));
+    },
+    deleteSubscription: async (id) => {
+      subscriptions = subscriptions.filter((s) => s.id !== id);
+      profiles = profiles.filter((p) => p.subId !== id);
+      return profiles;
+    },
+    deleteProfile: async (id) => {
+      profiles = profiles.filter((p) => p.id !== id);
+      return profiles;
+    },
+    // Replaces rather than mutates, exactly as main.cjs's patchProfile does.
+    // A mock that edited the profile object in place would hand the renderer a
+    // row React.memo considers unchanged -- so the edit would persist and never
+    // appear, which is precisely the bug this harness exists to surface early.
     renameProfile: async (id, name) => {
-      const p = profiles.find((x) => x.id === id);
-      if (p) p.name = name;
-      return [...profiles];
+      const clean = String(name || '').trim().slice(0, 120);
+      if (!clean) throw new Error('نام نمی‌تواند خالی باشد');
+      return replaceProfile(id, { name: clean });
     },
     updateProfile: async () => { throw new Error('در حالت پیش‌نمایش در دسترس نیست'); },
+    // Mirrors main.cjs's validation, not just its shape: a harness that accepts
+    // an address the real handler rejects is a harness that reports the error
+    // path as working.
     updateSubscription: async (id, patch) => {
-      const s = subscriptions.find((x) => x.id === id);
-      if (s) Object.assign(s, patch);
+      const i = subscriptions.findIndex((x) => x.id === id);
+      if (i < 0) throw new Error('ساب‌اسکریپشن پیدا نشد');
+      const clean = {};
+      if (patch.name !== undefined) {
+        const name = String(patch.name).trim().slice(0, 120);
+        if (!name) throw new Error('نام نمی‌تواند خالی باشد');
+        clean.name = name;
+      }
+      if (patch.url !== undefined) {
+        const url = String(patch.url).trim();
+        if (!/^https?:\/\//i.test(url)) throw new Error('آدرس باید با http:// یا https:// شروع شود');
+        clean.url = url;
+      }
+      subscriptions[i] = { ...subscriptions[i], ...clean };
       return [...subscriptions];
     },
     updateSettings: async (patch) => {
       settings = { ...settings, ...patch };
+      // Mirrors main.cjs: turning the log off clears what is already stored.
+      if ('sessionHistoryEnabled' in patch && !patch.sessionHistoryEnabled) sessionHistory = [];
       if ('killSwitchEnabled' in patch) {
         if (patch.killSwitchEnabled) {
           if (state.connectionState === 'connected') killSwitchArmed = true;
@@ -794,11 +1027,7 @@ export function installDevMock() {
     windowIsMaximized: async () => false,
     onWindowState: () => () => {},
 
-    setFavorite: async (id, favorite) => {
-      const p = profiles.find((x) => x.id === id);
-      if (p) p.favorite = favorite;
-      return [...profiles];
-    },
+    setFavorite: async (id, favorite) => replaceProfile(id, { favorite: !!favorite }),
     testCancel: async (token) => { cancelled.add(token); },
     testPing: async (id, token) => {
       const n = natureOf(id);

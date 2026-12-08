@@ -43,7 +43,12 @@ export default function useSettingsActions(main, showToast) {
       const res = await window.soul.importBackup();
       if (!res.canceled) {
         await refresh();
-        showToast(`${res.profiles} کانفیگ بازیابی شد`);
+        // Entries the backup carried but that no longer parse (an older format,
+        // a hand-edited file) are dropped rather than restored as broken rows.
+        // Silently restoring "18 of 20" would leave the user counting.
+        showToast(res.dropped
+          ? `${res.profiles} کانفیگ بازیابی شد — ${res.dropped} مورد نامعتبر نادیده گرفته شد`
+          : `${res.profiles} کانفیگ بازیابی شد`);
       }
     } catch (err) {
       showToast(err.message || 'خطا در بازیابی', 'error');

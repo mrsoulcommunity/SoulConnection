@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import SelectMenu from './SelectMenu.jsx';
+import { normalizeSearch } from '../utils/searchText.mjs';
 
 // Shared building blocks for the Settings screens (SettingsView.jsx,
 // NetworkSettings.jsx) -- kept in one file so the two sibling views don't
@@ -17,31 +19,63 @@ import Icon from './Icon.jsx';
 // anywhere in the text it renders -- title, description, labels, hints -- which
 // is what someone typing "kill" or "پورت" actually means, and it keeps working
 // for cards added later without anyone maintaining a keyword list.
-const SettingsFilterContext = createContext('');
+//
+// The provider also owns the "N of M sections" readout, and that is not
+// incidental. It used to be counted by SettingsView scanning the DOM for
+// `.settings-card:not([hidden])` in an effect with no dependencies -- and the
+// number it produced was always one query behind, because hiding a card is a
+// Section's own state: a keystroke re-renders SettingsView, then each Section
+// re-renders itself to hide, and SettingsView is not re-rendered by that
+// second pass, so its effect never ran against the DOM it was describing.
+// Typing a query that matched nothing therefore reported the *previous*
+// query's hit count and never once said "چیزی پیدا نشد".
+//
+// Counting from the same decision that hides the card makes the two incapable
+// of disagreeing.
+const SettingsFilterContext = createContext({ query: '', category: 'all', report: () => {} });
+const CategoryContext = createContext('all');
 
-export function SettingsFilterProvider({ query, children }) {
+export function CategoryGroup({ category, children }) {
   return (
-    <SettingsFilterContext.Provider value={query || ''}>
+    <CategoryContext.Provider value={category}>
+      {children}
+    </CategoryContext.Provider>
+  );
+}
+
+export function SettingsFilterProvider({ query, category = 'all', onCounts, children }) {
+  // Which sections currently match, by id. A ref because it is written from a
+  // layout effect during a commit; the derived counts are what become state.
+  const matchesRef = useRef(new Map());
+
+  const publish = useCallback(() => {
+    if (!onCounts) return;
+    const all = [...matchesRef.current.values()];
+    onCounts({ hits: all.filter(Boolean).length, total: all.length });
+  }, [onCounts]);
+
+  const report = useCallback((id, matched) => {
+    if (matched === null) matchesRef.current.delete(id);
+    else if (matchesRef.current.get(id) === matched) return;
+    else matchesRef.current.set(id, matched);
+    publish();
+  }, [publish]);
+
+  const value = useMemo(() => ({ query: query || '', category, report }), [query, category, report]);
+
+  return (
+    <SettingsFilterContext.Provider value={value}>
       {children}
     </SettingsFilterContext.Provider>
   );
 }
 
-// Arabic/Persian letters have several Unicode spellings that look identical;
-// a user typing ي or ك on an Arabic keyboard must still find a label written
-// with ی or ک. Digits are folded the same way so "10808" finds "۱۰۸۰۸".
-const AR_FA = { 'ي': 'ی', 'ك': 'ک', 'ۀ': 'ه', 'ة': 'ه', 'أ': 'ا', 'إ': 'ا', 'آ': 'ا' };
-const DIGITS = { '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9' };
-
-export function normalizeSearch(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[يكۀةأإآ]/g, (c) => AR_FA[c] || c)
-    .replace(/[۰-۹]/g, (c) => DIGITS[c] || c)
-    .replace(/[‌‏‎]/g, ' ') // ZWNJ and the bidi marks are invisible; treat them as spaces
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+// The Persian/Arabic spelling and digit folding every search box in the app
+// shares -- see utils/searchText.mjs. Re-exported here because this module is
+// where the settings filter has always imported it from, and because a second
+// copy of the rule is how two search boxes come to disagree about whether ک
+// and ك are the same letter.
+export { normalizeSearch };
 
 // What a card can be found by. `textContent` alone misses the thing people
 // most often search a settings screen for -- the value in the box, like the
@@ -58,18 +92,27 @@ function searchableText(node) {
   return parts.filter(Boolean).join(' ');
 }
 
-export function Section({ title, icon, description, children }) {
-  const query = normalizeSearch(useContext(SettingsFilterContext));
+export function Section({ title, icon, description, category: propCategory, children }) {
+  const { query: rawQuery, category: activeCategory, report } = useContext(SettingsFilterContext);
+  const groupCategory = useContext(CategoryContext);
+  const sectionCategory = propCategory || groupCategory;
+  const query = normalizeSearch(rawQuery);
   const ref = useRef(null);
+  const id = useId();
   const [hidden, setHidden] = useState(false);
 
-  // Reads the card's own rendered text, so nothing has to declare keywords and
-  // a card can never fall out of the index by being forgotten. Layout effect
-  // rather than effect: the card must not flash before being hidden.
+  // When searching, match across every section regardless of active category tab.
+  // When not searching, skip the expensive DOM text scan completely and filter by category.
   useLayoutEffect(() => {
-    if (!query) { setHidden(false); return; }
-    setHidden(!normalizeSearch(searchableText(ref.current)).includes(query));
+    const matched = query
+      ? normalizeSearch(searchableText(ref.current)).includes(query)
+      : (activeCategory === 'all' || sectionCategory === 'all' || sectionCategory === activeCategory);
+    setHidden(!matched);
+    report(id, matched);
   });
+
+  // A card that unmounts must stop being counted.
+  useEffect(() => () => report(id, null), [id, report]);
 
   return (
     <section className="settings-card" ref={ref} hidden={hidden || undefined}>
@@ -139,18 +182,16 @@ export function SelectField({ label, hint, value, options, onChange, disabled })
         <label className="setting-label" htmlFor={id}>{label}</label>
         {hint && <span className="setting-hint" id={hintId}>{hint}</span>}
       </div>
-      <select
+      <SelectMenu
         className="setting-select"
         id={id}
-        aria-describedby={hint ? hintId : undefined}
+        ariaLabel={label}
+        ariaDescribedBy={hint ? hintId : undefined}
         value={value}
+        options={options}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
-        ))}
-      </select>
+        onChange={onChange}
+      />
     </div>
   );
 }
@@ -170,7 +211,7 @@ export function PortField({ label, value, onCommit, disabled }) {
   async function commit() {
     const n = Number(draft);
     if (!Number.isInteger(n) || n < 1024 || n > 65535) {
-      setError('بین ۱۰۲۴ تا ۶۵۵۳۵');
+      setError('بین 1024 تا 65535');
       setDraft(String(value));
       return;
     }
@@ -232,7 +273,7 @@ export function BypassField({ value, onCommit }) {
     <div className="setting-row column">
       <div className="setting-text">
         <label className="setting-label" htmlFor={id}>لیست bypass سفارشی</label>
-        <span className="setting-hint" id={hintId}>آدرس‌ها یا الگوهایی که باید همیشه مستقیم (بدون پروکسی) باز شوند؛ با ; یا خط جدید جدا کن. مثال: example.com;10.20.*</span>
+        <span className="setting-hint" id={hintId}>آدرس‌ها یا الگوهایی که باید همیشه مستقیم (بدون پروکسی) باز شوند؛ با ; یا خط جدید جدا کن. مثال: <bdi dir="ltr">example.com;10.20.*</bdi></span>
       </div>
       <textarea
         className="mono bypass-textarea"

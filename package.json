@@ -1,7 +1,7 @@
 {
   "name": "soul-connection",
   "productName": "Soul Connection",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "A modern V2Ray/Xray client for Windows",
   "main": "electron/main.cjs",
   "author": "Soul",
@@ -79,6 +79,7 @@
       "deleteAppDataOnUninstall": false,
       "artifactName": "setup.${ext}",
       "warningsAsErrors": false,
+      "include": "scripts/installer.nsh",
       "installerIcon": "electron/assets/icon.ico",
       "uninstallerIcon": "electron/assets/icon.ico"
     },

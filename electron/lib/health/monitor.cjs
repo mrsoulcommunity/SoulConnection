@@ -65,6 +65,10 @@ class HealthMonitor extends EventEmitter {
     this.results = new Map(); // profileId -> { tcp, tunnel }
     this.tcpTimer = null;
     this.tunnelTimer = null;
+    // The two one-shot kick-off timers. Held so they can be cancelled -- see
+    // stopBackup() for what happens when they are not.
+    this.tcpKickoff = null;
+    this.tunnelKickoff = null;
     this.backupInFlight = false;
     this.backupAbort = null;
     this.getCandidates = () => [];
@@ -136,13 +140,27 @@ class HealthMonitor extends EventEmitter {
     // before it picks who to spend a real xray process on.
     this.tcpTimer = setInterval(tcpTick, tcpIntervalMs);
     this.tunnelTimer = setInterval(tunnelTick, tunnelIntervalMs);
-    setTimeout(tcpTick, 3000);
-    setTimeout(tunnelTick, 25000);
+    // Held, not fired and forgotten. See stopBackup().
+    this.tcpKickoff = setTimeout(() => { this.tcpKickoff = null; tcpTick(); }, 3000);
+    this.tunnelKickoff = setTimeout(() => { this.tunnelKickoff = null; tunnelTick(); }, 25000);
   }
 
+  // Everything the backup side has scheduled has to be cancellable, including
+  // the two staggered kick-offs.
+  //
+  // Those used to be bare `setTimeout` calls that nothing held a handle to, and
+  // the tunnel one is 25 seconds out. Disconnect five seconds after connecting
+  // and it still fired -- into a monitor whose `backupAbort` stopBackup() had
+  // just set to null, so the `signal?.aborted` guards inside the sweep were
+  // reading `undefined?.aborted` and never tripped. The result was a handful of
+  // real xray processes spawned to tunnel-test backup servers twenty seconds
+  // after the user had disconnected. Reconnecting inside that window was worse:
+  // the stale kick-off and the fresh one both ran.
   stopBackup() {
     if (this.tcpTimer) { clearInterval(this.tcpTimer); this.tcpTimer = null; }
     if (this.tunnelTimer) { clearInterval(this.tunnelTimer); this.tunnelTimer = null; }
+    if (this.tcpKickoff) { clearTimeout(this.tcpKickoff); this.tcpKickoff = null; }
+    if (this.tunnelKickoff) { clearTimeout(this.tunnelKickoff); this.tunnelKickoff = null; }
     if (this.backupAbort) { this.backupAbort.abort(); this.backupAbort = null; }
     this.backupInFlight = false;
   }
@@ -154,9 +172,13 @@ class HealthMonitor extends EventEmitter {
   }
 
   async _sweepTcp() {
+    // No live run to belong to. Without this a sweep reached by any path other
+    // than the live timers -- a stale kick-off, a late retry -- would run with
+    // `signal === undefined` and no way to stop it.
+    if (!this.backupAbort) return;
     const candidates = this.getCandidates();
     if (!candidates.length) return;
-    const signal = this.backupAbort?.signal;
+    const signal = this.backupAbort.signal;
     await mapPool(candidates, BACKUP_TCP_CONCURRENCY, async (p) => {
       if (signal?.aborted) return;
       try {
@@ -178,10 +200,11 @@ class HealthMonitor extends EventEmitter {
   // warm answer ready in the background, not to race.
   async _sweepTunnel() {
     if (this.backupInFlight) return;
+    if (!this.backupAbort) return; // see _sweepTcp
     const candidates = this.getCandidates();
     if (!candidates.length) return;
     this.backupInFlight = true;
-    const signal = this.backupAbort?.signal;
+    const signal = this.backupAbort.signal;
     try {
       const ranked = candidates
         .map((p) => ({ p, s: this._tcpScore(p.id) }))

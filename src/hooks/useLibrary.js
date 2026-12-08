@@ -30,6 +30,40 @@ export default function useLibrary(main, showToast) {
     showToast(`${added.length} کانفیگ از ساب‌اسکریپشن اضافه شد`);
   }, [refresh, showToast]);
 
+  // ---- "add whatever is on the clipboard" ----
+  //
+  // Two entry points reach this (the global Ctrl+V and the command palette),
+  // and they must agree about what counts as a config: a paste that Ctrl+V
+  // accepts and the palette rejects is a bug the user reads as the palette
+  // being broken. So the detection lives here, with the adders it calls,
+  // rather than in whichever surface happened to need it first.
+  //
+  // The config prefix is looked for ANYWHERE in the paste, not just at the
+  // very start -- a multi-config paste routinely has a leading blank line, a
+  // label, or other text before the first real link.
+  const handleAddFromClipboard = useCallback(async () => {
+    let text;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      showToast('دسترسی به کلیپ‌بورد ممکن نشد', 'error');
+      return;
+    }
+    text = (text || '').trim();
+    if (!text) return;
+    try {
+      if (/(vmess|vless|trojan|ss):\/\//i.test(text)) {
+        await handleAddLink(text);
+      } else if (/^https?:\/\//i.test(text)) {
+        await handleAddSubscription(text);
+      } else {
+        showToast('محتوای کلیپ‌بورد یک کانفیگ یا لینک سابسکریپشن معتبر نیست', 'error');
+      }
+    } catch (err) {
+      showToast(err.message || 'خطا در افزودن از کلیپ‌بورد', 'error');
+    }
+  }, [handleAddLink, handleAddSubscription, showToast]);
+
   const handleAddCustom = useCallback(async (fields) => {
     await window.soul.addCustomConfig(fields);
     await refresh();
@@ -81,13 +115,24 @@ export default function useLibrary(main, showToast) {
     }
   }, [refresh, showToast, refreshingSubIds]);
 
+  // `refreshAllSubscriptions` resolves per-subscription failures instead of
+  // rejecting -- one blocked feed must not abandon the other nine -- so the
+  // toast has to read the results rather than assume the absence of a throw
+  // means success. It used to announce that everything had been updated even
+  // when every single fetch had failed.
   const handleUpdateAllSubscriptions = useCallback(async () => {
     if (updatingSubs) return;
     setUpdatingSubs(true);
     try {
-      await window.soul.refreshAllSubscriptions();
+      const results = await window.soul.refreshAllSubscriptions();
       await refresh();
-      showToast('همه‌ی ساب‌اسکریپشن‌ها به‌روزرسانی شدند');
+      const list = Array.isArray(results) ? results : [];
+      const failed = list.filter((r) => r && r.error).length;
+      const ok = list.length - failed;
+      if (!list.length) showToast('ساب‌اسکریپشنی برای به‌روزرسانی نیست');
+      else if (!ok) showToast(`هیچ‌کدام از ${failed} ساب‌اسکریپشن به‌روز نشد`, 'error');
+      else if (failed) showToast(`${ok} ساب‌اسکریپشن به‌روز شد، ${failed} مورد ناموفق بود`, 'error');
+      else showToast('همه‌ی ساب‌اسکریپشن‌ها به‌روزرسانی شدند');
     } catch (err) {
       showToast(err.message || 'خطا در به‌روزرسانی', 'error');
     } finally {
@@ -115,6 +160,7 @@ export default function useLibrary(main, showToast) {
     refreshingSubIds,
     handleAddLink,
     handleAddSubscription,
+    handleAddFromClipboard,
     handleAddCustom,
     handleDelete,
     handleRenameProfile,

@@ -1,5 +1,6 @@
 import React from 'react';
 import Icon from '../Icon.jsx';
+import SelectMenu from '../SelectMenu.jsx';
 import { SORTS } from './finderShared.js';
 
 // The finder's filtering surface: search box with recent queries, the quick
@@ -35,19 +36,18 @@ export default function FinderToolbar({
             ref={searchRef}
             autoFocus
             value={query}
-            aria-label="جست‌وجوی سرور"
-            placeholder="جست‌وجوی نام، کشور، شهر، پروتکل، ساب‌اسکریپشن…"
+            aria-label="جستجوی سرور"
+            placeholder="جستجوی نام، کشور، شهر، پروتکل، ساب‌اسکریپشن…"
             onChange={(e) => onQueryChange(e.target.value)}
             onFocus={onSearchFocus}
             onBlur={onSearchBlur}
             onKeyDown={(e) => { if (e.key === 'Enter') { onQueryCommit(); e.target.blur(); } }}
           />
           {query && (
-            <button className="fs-clear" onClick={() => onQueryChange('')} title="پاک کردن" aria-label="پاک کردن جست‌وجو">
+            <button className="fs-clear" onClick={() => onQueryChange('')} title="پاک کردن" aria-label="پاک کردن جستجو">
               <Icon name="close" size={13} />
             </button>
           )}
-          <kbd className="fs-kbd">Esc</kbd>
         </div>
         <button className="icon-btn ghost finder-close" onClick={onClose} title="بستن (Esc)" aria-label="بستن سرور یاب">
           <Icon name="close" size={16} />
@@ -103,15 +103,14 @@ export default function FinderToolbar({
         ))}
 
         <div className="chip-row-end">
-          <select
+          <SelectMenu
             className="finder-select sort-axis"
             value={sortBy}
-            aria-label="مرتب‌سازی نتایج"
+            ariaLabel="مرتب‌سازی نتایج"
             title="مرتب‌سازی نتایج"
-            onChange={(e) => onSortChange(e.target.value)}
-          >
-            {SORTS.map(([k, l]) => <option key={k} value={k}>ترتیب: {l}</option>)}
-          </select>
+            options={SORTS.map(([k, l]) => ({ value: k, label: `ترتیب: ${l}` }))}
+            onChange={onSortChange}
+          />
           <button
             className={`chip adv-toggle ${advOpen || advCount ? 'on' : ''}`}
             aria-expanded={advOpen}
@@ -129,34 +128,46 @@ export default function FinderToolbar({
         <div className="adv-panel">
           <label>
             <span>ساب‌اسکریپشن</span>
-            <select className="finder-select" value={adv.sub} onChange={(e) => onAdvChange({ ...adv, sub: e.target.value })}>
-              <option value="">همه</option>
-              {subscriptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <SelectMenu
+              className="finder-select"
+              ariaLabel="ساب‌اسکریپشن"
+              value={adv.sub}
+              options={[{ value: '', label: 'همه' }, ...subscriptions.map((s) => ({ value: s.id, label: s.name }))]}
+              onChange={(val) => onAdvChange({ ...adv, sub: val })}
+            />
           </label>
           <label>
             <span>کشور</span>
-            <select className="finder-select" value={adv.country} onChange={(e) => onAdvChange({ ...adv, country: e.target.value })}>
-              <option value="">همه</option>
-              {facets.countries.map((c) => <option key={c.iso} value={c.iso}>{c.flag} {c.label}</option>)}
-            </select>
+            <SelectMenu
+              className="finder-select"
+              ariaLabel="کشور"
+              value={adv.country}
+              options={[{ value: '', label: 'همه' }, ...facets.countries.map((c) => ({ value: c.iso, label: `${c.iso} · ${c.label}` }))]}
+              onChange={(val) => onAdvChange({ ...adv, country: val })}
+            />
           </label>
           {facets.networks.length > 1 && (
             <label>
               <span>شبکه</span>
-              <select className="finder-select" value={adv.network} onChange={(e) => onAdvChange({ ...adv, network: e.target.value })}>
-                <option value="">همه</option>
-                {facets.networks.map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
+              <SelectMenu
+                className="finder-select"
+                ariaLabel="شبکه"
+                value={adv.network}
+                options={[{ value: '', label: 'همه' }, ...facets.networks.map((n) => ({ value: n, label: n }))]}
+                onChange={(val) => onAdvChange({ ...adv, network: val })}
+              />
             </label>
           )}
           {facets.securities.length > 1 && (
             <label>
               <span>امنیت</span>
-              <select className="finder-select" value={adv.security} onChange={(e) => onAdvChange({ ...adv, security: e.target.value })}>
-                <option value="">همه</option>
-                {facets.securities.map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <SelectMenu
+                className="finder-select"
+                ariaLabel="امنیت"
+                value={adv.security}
+                options={[{ value: '', label: 'همه' }, ...facets.securities.map((s) => ({ value: s, label: s }))]}
+                onChange={(val) => onAdvChange({ ...adv, security: val })}
+              />
             </label>
           )}
           {advCount > 0 && (

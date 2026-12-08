@@ -80,6 +80,12 @@ contextBridge.exposeInMainWorld('soul', {
     ipcRenderer.on('proxy-log', handler);
     return () => ipcRenderer.removeListener('proxy-log', handler);
   },
+  // ---- Session history ----
+  // One answer carries the log and the arithmetic over it, so the screen never
+  // computes a total the main process would compute differently.
+  historyGet: () => ipcRenderer.invoke('history:get'),
+  historyClear: () => ipcRenderer.invoke('history:clear'),
+
   resetUsage: (id) => ipcRenderer.invoke('profiles:resetUsage', id),
   resetAllUsage: () => ipcRenderer.invoke('profiles:resetAllUsage'),
 

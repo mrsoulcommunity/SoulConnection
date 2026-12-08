@@ -1,5 +1,6 @@
 import React from 'react';
 import Icon from '../Icon.jsx';
+import SelectMenu from '../SelectMenu.jsx';
 import * as engine from '../../finder/testEngine.js';
 import { MODES, fmtEta } from './finderShared.js';
 import { PRIORITIES } from '../../utils/score.js';
@@ -37,15 +38,14 @@ export default function FinderTestBar({
           ))}
         </div>
 
-        <select
+        <SelectMenu
           className="finder-select priority-select"
           value={priority}
-          onChange={(e) => onPriorityChange(e.target.value)}
-          aria-label="اولویت پیشنهاد و امتیازدهی"
+          options={PRIORITIES.map((p) => ({ value: p.key, label: `اولویت: ${p.label}` }))}
+          onChange={onPriorityChange}
+          ariaLabel="اولویت پیشنهاد و امتیازدهی"
           title="اولویت پیشنهاد و امتیازدهی"
-        >
-          {PRIORITIES.map((p) => <option key={p.key} value={p.key}>اولویت: {p.label}</option>)}
-        </select>
+        />
 
         {!running ? (
           <button className="btn primary test-start" onClick={onStart} disabled={!filteredCount} title={modeDesc}>

@@ -5,15 +5,22 @@ const path = require('path');
 // ---------------------------------------------------------------------------
 // Where a downloaded update lives.
 //
-// Not in a hidden per-user cache: the folder is called "Updates" and it sits
-// next to the application itself, because the file in it is something the user
-// is explicitly allowed to keep and run by hand. If auto-install is off -- or
-// they cancel it -- the installer is simply still there, named after its
-// version, ready to double-click.
+// The folder is called "Updates" and the file in it is something the user is
+// explicitly allowed to keep and run by hand: if auto-install is off -- or they
+// cancel it -- the installer is simply still there, named after its version,
+// ready to double-click (the update panel opens the folder).
 //
-// Falling back to userData matters for the one case where the app directory
-// is not writable: someone pointing the installer at Program Files. Downloads
-// keep working there, just out of the way.
+// It must NEVER be inside the installed program folder. It used to be, and no
+// update could ever succeed: the installer's first step is to run the old
+// uninstaller, which moves every file out of that folder and aborts if any one
+// of them is busy -- and the installer, still running from there, always is.
+// The user saw "Failed to uninstall old application files ... : 2" and stayed
+// on the old version. So an installed build downloads to userData, which no
+// install or uninstall touches. scripts/installer.nsh covers the copies already
+// in the field, which still download to the old place.
+//
+// A portable build keeps everything beside its exe (same rule main.cjs uses for
+// userData). It has no installer step, so the problem above cannot arise.
 // ---------------------------------------------------------------------------
 
 const FOLDER_NAME = 'Updates';
@@ -51,15 +58,12 @@ function canWrite(dir) {
   }
 }
 
-// Portable builds keep everything beside the exe (same rule main.cjs uses for
-// userData), an installed build uses its own program folder, and userData is
-// the always-writable last resort.
+// userData is also the fallback for a portable exe sitting somewhere read-only:
+// downloads keep working there, just out of the way.
 function candidates(app) {
   const list = [];
   if (process.env.PORTABLE_EXECUTABLE_DIR) {
     list.push(path.join(process.env.PORTABLE_EXECUTABLE_DIR, FOLDER_NAME));
-  } else if (app.isPackaged) {
-    list.push(path.join(path.dirname(app.getPath('exe')), FOLDER_NAME));
   }
   list.push(path.join(app.getPath('userData'), FOLDER_NAME));
   return list;

@@ -167,11 +167,27 @@ into the Xray config *and* evaluated per connection by the dispatcher, so both l
 - **Live stats** — real-time upload/download speed and per-server lifetime usage, read from Xray's
   gRPC StatsService.
 - **Tray integration** — connect, disconnect and switch servers without opening the window.
+- **Command palette (Ctrl+Shift+P)** — one box that reaches everything: every action the app can
+  take and every server in the library, ranked against what you type. A name that starts with
+  what you typed beats one with it buried in a hostname, the matching run is underlined, and
+  Arabic/Persian spellings and digits fold together the way they do in Settings' own search.
+  Actions that cannot apply right now are absent rather than greyed out, so every row you can
+  see is a row that does something. Arrow keys move, Enter runs, Escape closes.
+- **Live traffic graph** — the last sixty seconds of the tunnel, drawn under the connection
+  panel while you are connected. A single current speed tells you it is working; a minute of
+  history tells you the download collapsed nine seconds ago and came back, or that a server
+  which pings beautifully delivers nothing. The ceiling snaps to round numbers instead of
+  tracking the data, so the shape you are watching stays comparable from one second to the next.
+- **Usage history** — a screen that adds up what the app used to measure and throw away: seven
+  days of data and connected time day by day, which servers earned it, and the last forty
+  sessions with how long each lasted and why it ended (by hand, a dropped tunnel, an automatic
+  switch). Recording is a switch you own — it is a log of your own activity, so turning it off
+  also clears what is already there, and it is deliberately left out of the backup file.
 - **Startup behaviour** — launch on login, start minimised, minimise to tray, restore the previous
   session.
 - **Auto-update** — checks GitHub Releases, downloads with live speed and ETA, verifies SHA-512,
   and installs silently after a cancellable countdown. Downloads are resumable and land in an
-  `Updates` folder beside the app, so declining the automatic install leaves a ready-to-run setup
+  `Updates` folder in the app's data directory, so declining the automatic install leaves a ready-to-run setup
   file rather than nothing. Policy is yours: `auto`, `download only`, or `notify`.
 
 ### Settings you can find

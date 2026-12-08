@@ -3,6 +3,7 @@ import { pingMs, toEntry } from '../utils/ping.js';
 import { createRafBatch } from '../utils/rafBatch.js';
 
 const PING_CONCURRENCY = 12;
+const REAL_PING_CONCURRENCY = 3;
 
 async function mapWithConcurrency(items, limit, worker) {
   const results = new Array(items.length);
@@ -56,12 +57,38 @@ export default function usePings() {
 
   // Keeps the previous reading visible while a new one is in flight, so a
   // re-ping doesn't blank the row out and shift the layout under the cursor.
-  const handlePing = useCallback(async (id, token) => {
+  const handlePing = useCallback(async (id, token, mode = 'tcp') => {
     // `method` rides along so the "measured through the tunnel" marker doesn't
     // blink off and back on during a re-measure of the connected server.
     const previous = pingsRef.current[id];
     writePing(id, { status: 'measuring', prev: pingMs(previous), method: previous?.method });
     try {
+      if (mode === 'real') {
+        const res = await window.soul.testReal(id, token);
+        const okSamples = Array.isArray(res?.samples)
+          ? res.samples.filter((s) => s > 0).sort((a, b) => a - b)
+          : [];
+        const ms = okSamples.length
+          ? okSamples[Math.floor(okSamples.length / 2)]
+          : (typeof res?.avg === 'number' ? res.avg : -1);
+        const entry = ms >= 0
+          ? {
+              status: 'ok',
+              ms,
+              min: res.min,
+              max: res.max,
+              avg: res.avg,
+              jitter: res.jitter,
+              loss: res.loss,
+              samples: res.samples,
+              method: 'tunnel',
+              at: Date.now(),
+            }
+          : { status: 'fail', message: 'تونل پاسخی نداد', at: Date.now() };
+        writePing(id, entry);
+        return pingMs(entry) ?? -1;
+      }
+
       const result = await window.soul.pingTest(id, token);
       // Abandoned by a stop button. The server was not measured and did not
       // fail -- marking the row red would be inventing a result, so it goes
@@ -74,6 +101,10 @@ export default function usePings() {
       writePing(id, entry);
       return pingMs(entry) ?? -1;
     } catch (err) {
+      if (mode === 'real' && /cancelled|abort/i.test(err?.message || '')) {
+        writePing(id, previous);
+        return null;
+      }
       writePing(id, { status: 'fail', message: err.message, at: Date.now() });
       return -1;
     }
@@ -83,21 +114,35 @@ export default function usePings() {
   // three things the old version never told them: how far along it is, how it
   // turned out, and how to stop it. `pingSweepRef` holds the live token so the
   // cancel button can reach it without re-rendering every card on each tick.
-  const handlePingAll = useCallback(async (ids) => {
+  const handlePingAll = useCallback(async (ids, { mode = 'tcp', scope = 'all' } = {}) => {
     if (pingSweepRef.current || !ids.length) return;
-    const token = { cancelled: false, id: `sweep-${Date.now()}` };
+    const token = {
+      cancelled: false,
+      id: `sweep-${Date.now()}`,
+      mode,
+      inFlight: new Set(),
+    };
     pingSweepRef.current = token;
     sweepStateRef.current = {
-      total: ids.length, done: 0, ok: 0, best: null, running: true, cancelled: false,
+      total: ids.length, done: 0, ok: 0, best: null, running: true, cancelled: false, mode, scope,
     };
     pingFrame.schedule();
     try {
-      await mapWithConcurrency(ids, PING_CONCURRENCY, async (id) => {
+      const limit = mode === 'real' ? REAL_PING_CONCURRENCY : PING_CONCURRENCY;
+      await mapWithConcurrency(ids, limit, async (id) => {
         // Cancelling stops the queue; measurements already in flight are left
-        // to finish, because the main process has no way to abort one midway
-        // and pretending otherwise would leave their rows spinning forever.
+        // to finish (or cancelled via testCancel in real mode).
         if (token.cancelled) return;
-        const ms = await handlePing(id, token.id);
+        const itemToken = mode === 'real'
+          ? `real-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          : token.id;
+        if (mode === 'real') token.inFlight.add(itemToken);
+        let ms;
+        try {
+          ms = await handlePing(id, itemToken, mode);
+        } finally {
+          if (mode === 'real') token.inFlight.delete(itemToken);
+        }
         // null means it was abandoned mid-measurement: it counts towards
         // neither the measured tally nor the failures.
         if (ms == null) return;
@@ -120,7 +165,7 @@ export default function usePings() {
     }
   }, [handlePing, pingFrame]);
 
-  // Stops the queue AND abandons the dozen measurements already running, so
+  // Stops the queue AND abandons measurements already running, so
   // "stopping" takes about as long as it says rather than quietly finishing the
   // batch. Rows that were mid-measurement revert to their previous reading.
   const handleCancelPingAll = useCallback(() => {
@@ -129,13 +174,14 @@ export default function usePings() {
     token.cancelled = true;
     if (sweepStateRef.current) sweepStateRef.current.cancelled = true;
     pingFrame.schedule();
-    window.soul.pingCancel?.(token.id).catch(() => {});
+    if (token.mode === 'real') {
+      for (const itemToken of token.inFlight) {
+        window.soul.testCancel?.(itemToken)?.catch?.(() => {});
+      }
+    } else {
+      window.soul.pingCancel?.(token.id)?.catch?.(() => {});
+    }
   }, [pingFrame]);
 
-  const handleDismissPingSweep = useCallback(() => {
-    sweepStateRef.current = null;
-    pingFrame.schedule();
-  }, [pingFrame]);
-
-  return { pings, pingSweep, handlePing, handlePingAll, handleCancelPingAll, handleDismissPingSweep };
+  return { pings, pingSweep, handlePing, handlePingAll, handleCancelPingAll };
 }

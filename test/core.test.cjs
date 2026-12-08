@@ -396,6 +396,77 @@ test('traffic is folded into the profile lifetime total exactly once', async () 
   assert.equal(profiles[0].lastUsedAt > 0, true);
 });
 
+// ---- the session log ----
+//
+// One line per finished tunnel, and the byte counts on it come from the SAME
+// takeTraffic() call that feeds the profile's lifetime total -- that call
+// resets the counter, so a second one would hand the log a session that moved
+// nothing. These pin that, and that a session is recorded however it ended.
+
+test('a finished session is recorded once, with what it actually moved', async () => {
+  const recorded = [];
+  const { core } = makeCore({ recordSession: (entry) => recorded.push(entry) });
+  core.telemetry.takeTraffic = () => ({ uplink: 100, downlink: 200 });
+  await core.connect('a');
+  await core.disconnect();
+
+  assert.equal(recorded.length, 1);
+  const [entry] = recorded;
+  assert.equal(entry.profileId, 'a');
+  assert.equal(entry.name, 'Alpha');
+  assert.equal(entry.uplink, 100);
+  assert.equal(entry.downlink, 200);
+  assert.equal(entry.reason, 'user');
+  assert.ok(entry.endedAt >= entry.startedAt);
+  // The same numbers reached the profile's lifetime total -- neither consumer
+  // got a reset counter.
+  assert.equal(core.store.get('profiles').find((p) => p.id === 'a').totalBytes, 300);
+});
+
+test('a session that moved nothing is still recorded', async () => {
+  // The opposite rule from the lifetime total, which skips a zero: a tunnel
+  // that came up and was dropped ten seconds later is exactly the event worth
+  // having a record of.
+  const recorded = [];
+  const { core } = makeCore({ recordSession: (entry) => recorded.push(entry) });
+  await core.connect('a');
+  await core.disconnect();
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].uplink + recorded[0].downlink, 0);
+});
+
+test('a session records how it ended: by hand, by a switch, or by dropping', async () => {
+  const recorded = [];
+  const { core, tunnel } = makeCore({
+    recordSession: (entry) => recorded.push(entry),
+    getSettings: () => ({ autoReconnect: false, failoverEnabled: false, backupMonitoring: false }),
+  });
+
+  await core.connect('a');
+  await core.connect('b'); // replaces the live session
+  await core.disconnect();
+
+  await core.connect('a');
+  tunnel.emit('dropped', tunnel.active);
+  tunnel.active = null;
+  await sleep(30);
+
+  assert.deepEqual(recorded.map((e) => [e.profileId, e.reason]), [
+    ['a', 'switch'],
+    ['b', 'user'],
+    ['a', 'drop'],
+  ]);
+});
+
+test('nothing is recorded when a connect never produced a session', async () => {
+  const recorded = [];
+  const { core, tunnel } = makeCore({ recordSession: (entry) => recorded.push(entry) });
+  tunnel.failWith = 'xray died';
+  await assert.rejects(core.connect('a'));
+  await core.disconnect();
+  assert.deepEqual(recorded, []);
+});
+
 test('startup recovery reconciles the leftovers of an unclean exit', async () => {
   let staleRoutes = 0;
   const { core } = makeCore({ reconcileStaleRoutes: async () => { staleRoutes++; return 2; } });

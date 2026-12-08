@@ -133,7 +133,7 @@ function RuleModal({ initial, onClose, onSave }) {
       <div className="field">
         <label className="field-label">دامنه یا مقصد</label>
         <input className="mono" value={domain} placeholder="example.com یا ‎*.example.com" onChange={(e) => setDomain(e.target.value)} />
-        <span className="field-hint">خالی یعنی «همه‌ی مقصدها». برای همه‌ی زیردامنه‌ها از ‎*.example.com استفاده کن.</span>
+        <span className="field-hint">خالی یعنی «همه‌ی مقصدها». برای همه‌ی زیردامنه‌ها از <bdi dir="ltr">*.example.com</bdi> استفاده کن.</span>
       </div>
 
       <div className="field">
@@ -182,10 +182,12 @@ function RunningApps({ appsState, onReload, routeOf, onPick, busyExe }) {
     <div className="app-row" key={app.exe}>
       <span className="app-id">
         <span className="app-name">{app.name}</span>
-        <span className="app-meta mono">
-          {app.exe}
-          {app.instances > 1 ? ` · ${app.instances} نمونه` : ''}
-          {app.memoryMb ? ` · ${app.memoryMb} مگابایت` : ''}
+        {/* Separate items: only the file name is left-to-right. With the whole
+            line in `.mono` the Persian words and their numbers traded places. */}
+        <span className="app-meta">
+          <span className="mono">{app.exe}</span>
+          {app.instances > 1 && <span>{app.instances} نمونه</span>}
+          {app.memoryMb ? <span>{app.memoryMb} مگابایت</span> : null}
         </span>
       </span>
       <RoutePicker value={routeOf(app.exe)} onPick={(r) => onPick(app, r)} busy={busyExe === app.exe} />
@@ -201,8 +203,8 @@ function RunningApps({ appsState, onReload, routeOf, onPick, busyExe }) {
           <Icon name="search" size={13} />
           <input
             value={query}
-            aria-label="جست‌وجوی برنامه"
-            placeholder="جست‌وجوی برنامه…"
+            aria-label="جستجوی برنامه"
+            placeholder="جستجوی برنامه…"
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
@@ -378,7 +380,7 @@ export default function RoutingRules({
         <>
           <Section
             title="برنامه‌ها"
-            icon="power"
+            icon="apps"
             description="برای هر برنامه انتخاب کن از پروکسی برود یا مستقیم"
           >
             <RunningApps
@@ -414,7 +416,7 @@ export default function RoutingRules({
                     <span className="rule-app-name">{rule.appName || '—'}</span>
                     {rule.exe && <span className="rule-exe mono">{rule.exe}</span>}
                   </span>
-                  <span className="rule-dest mono">{rule.domain || 'همه'}</span>
+                  <span className={`rule-dest ${rule.domain ? 'mono' : ''}`.trim()}>{rule.domain || 'همه'}</span>
                   <span><RouteChip route={rule.route} /></span>
                   <span className="rule-actions">
                     <button
@@ -545,7 +547,7 @@ function BulkDomains({ onAdd }) {
       <div className="setting-text">
         <label className="setting-label" htmlFor={id}>افزودن گروهی دامنه</label>
         <span className="setting-hint" id={hintId}>
-          چند دامنه را با کاما، سمی‌کالن یا خط جدید جدا کن. وایلدکارت هم پشتیبانی می‌شود: ‎*.example.com
+          چند دامنه را با کاما، سمی‌کالن یا خط جدید جدا کن. وایلدکارت هم پشتیبانی می‌شود: <bdi dir="ltr">*.example.com</bdi>
         </span>
       </div>
       <textarea
@@ -559,7 +561,7 @@ function BulkDomains({ onAdd }) {
       {error && <div className="error-msg" role="alert">{error}</div>}
       <div className="bulk-domain-actions">
         <div className="tabs compact">
-          <button className={`tab ${route === 'direct' ? 'active' : ''}`} onClick={() => setRoute('direct')}>مستقیم</button>
+          <button className={`tab ${route === 'direct' ? 'active warn' : ''}`} onClick={() => setRoute('direct')}>مستقیم</button>
           <button className={`tab ${route === 'proxy' ? 'active' : ''}`} onClick={() => setRoute('proxy')}>پروکسی</button>
         </div>
         <button className="btn primary mini" onClick={submit} disabled={busy || !text.trim()}>

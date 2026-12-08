@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import Icon from './Icon.jsx';
+import SelectMenu from './SelectMenu.jsx';
 import { Section } from './settingsPrimitives.jsx';
 import { formatBytes } from '../utils/format.js';
 import {
@@ -251,17 +252,15 @@ export default function UpdatePanel({
             {UPDATE_MODE_OPTIONS.find((o) => o.value === mode)?.hint || ''}
           </span>
         </div>
-        <select
+        <SelectMenu
           className="setting-select"
           id={modeId}
-          aria-describedby={modeHintId}
+          ariaLabel="نحوه‌ی به‌روزرسانی"
+          ariaDescribedBy={modeHintId}
           value={mode}
-          onChange={(e) => onModeChange(e.target.value)}
-        >
-          {UPDATE_MODE_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-        </select>
+          options={UPDATE_MODE_OPTIONS}
+          onChange={onModeChange}
+        />
       </div>
 
       <div className="setting-row">

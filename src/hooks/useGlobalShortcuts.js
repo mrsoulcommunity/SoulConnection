@@ -1,7 +1,8 @@
 import { useCallback, useEffect } from 'react';
 
 // The app-wide keyboard shortcuts: Ctrl+K / Ctrl+F opens the Server Finder,
-// Ctrl+V smart-adds whatever the clipboard holds.
+// Ctrl+Shift+P opens the command palette, Ctrl+V smart-adds whatever the
+// clipboard holds.
 //
 // Every global shortcut has to answer the same question before it fires: is
 // the user typing into something, or does a modal already own the screen?
@@ -15,9 +16,9 @@ import { useCallback, useEffect } from 'react';
 export default function useGlobalShortcuts({
   finderOpen,
   setFinderOpen,
-  onAddLink,
-  onAddSubscription,
-  showToast,
+  paletteOpen,
+  setPaletteOpen,
+  onAddFromClipboard,
 }) {
   const shortcutBlocked = useCallback((e) => {
     const t = e.target;
@@ -41,40 +42,46 @@ export default function useGlobalShortcuts({
     return () => window.removeEventListener('keydown', onKey);
   }, [finderOpen, setFinderOpen, shortcutBlocked]);
 
-  // Global Ctrl+V: smart-detect clipboard content (config link vs subscription
-  // URL) and add it, unless the user is pasting into a real field/modal.
+  // Ctrl+Shift+P opens the command palette -- the one shortcut that is
+  // deliberately reachable from INSIDE a text field. It is how someone who is
+  // halfway through typing a server name reaches "disconnect" without first
+  // working out where to click, and it is the editor convention every user of
+  // this shortcut already has in their fingers. It still stands aside for a
+  // dialog that owns the screen, so it can never open behind one.
+  //
+  // Matched on `code` OR `key`, and it has to be both.
+  //
+  // `key` alone breaks for this app's own users: with Shift held on a Persian
+  // layout, `key` is whatever that layout puts on the P key, so the shortcut
+  // would simply not exist for them. `code` alone breaks anywhere the event
+  // has no physical key behind it -- a synthetic event, an IME, an on-screen
+  // keyboard, an automation driver -- where `code` arrives empty and the
+  // shortcut silently stops working. Accepting either costs nothing: no other
+  // binding in the app is Ctrl+Shift+<anything>.
   useEffect(() => {
-    const onKey = async (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'v') return;
-      if (finderOpen || shortcutBlocked(e)) return;
-
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey) return;
+      if (e.code !== 'KeyP' && e.key.toLowerCase() !== 'p') return;
+      if (!paletteOpen && document.body.dataset.modalOpen === 'true') return;
       e.preventDefault();
-      let text;
-      try {
-        text = await navigator.clipboard.readText();
-      } catch {
-        showToast('دسترسی به کلیپ‌بورد ممکن نشد', 'error');
-        return;
-      }
-      text = (text || '').trim();
-      if (!text) return;
-
-      try {
-        // Look for a config prefix ANYWHERE in the paste, not just at the
-        // very start -- a multi-config paste can have a leading blank line,
-        // a label, or other text before the first real link.
-        if (/(vmess|vless|trojan|ss):\/\//i.test(text)) {
-          await onAddLink(text);
-        } else if (/^https?:\/\//i.test(text)) {
-          await onAddSubscription(text);
-        } else {
-          showToast('محتوای کلیپ‌بورد یک کانفیگ یا لینک سابسکریپشن معتبر نیست', 'error');
-        }
-      } catch (err) {
-        showToast(err.message || 'خطا در افزودن از کلیپ‌بورد', 'error');
-      }
+      setPaletteOpen((v) => !v);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [finderOpen, shortcutBlocked, onAddLink, onAddSubscription, showToast]);
+  }, [paletteOpen, setPaletteOpen]);
+
+  // Global Ctrl+V: smart-detect clipboard content (config link vs subscription
+  // URL) and add it, unless the user is pasting into a real field/modal. What
+  // counts as a config lives in useLibrary, with the adders it calls, so this
+  // shortcut and the palette's "افزودن از کلیپ‌بورد" cannot disagree.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'v') return;
+      if (finderOpen || shortcutBlocked(e)) return;
+      e.preventDefault();
+      onAddFromClipboard();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [finderOpen, shortcutBlocked, onAddFromClipboard]);
 }

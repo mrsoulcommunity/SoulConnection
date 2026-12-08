@@ -9,7 +9,7 @@ export function ScoreRing({ score }) {
   const C = 2 * Math.PI * 13;
   const off = score == null ? C : C * (1 - score / 100);
   return (
-    <div className={`score-ring tone-${tone}`} title="امتیاز سلامت (۰ تا ۱۰۰)">
+    <div className={`score-ring tone-${tone}`} title="امتیاز سلامت (0 تا 100)">
       <svg viewBox="0 0 32 32" aria-hidden="true">
         <circle className="ring-bg" cx="16" cy="16" r="13" />
         <circle className="ring-val" cx="16" cy="16" r="13" strokeDasharray={C} strokeDashoffset={off} />

@@ -10,6 +10,9 @@ import SoulPoolEntry from './components/SoulPoolEntry.jsx';
 import RoutingRules from './components/RoutingRules.jsx';
 import { FailoverStatus } from './components/FailoverSettings.jsx';
 import TunnelStatus from './components/TunnelStatus.jsx';
+import TrafficGraph from './components/TrafficGraph.jsx';
+import UsageInsights from './components/UsageInsights.jsx';
+import CommandPalette from './components/CommandPalette.jsx';
 import UpdateCard from './components/UpdateCard.jsx';
 import Icon from './components/Icon.jsx';
 import { pingMs } from './utils/ping.js';
@@ -25,8 +28,17 @@ import useShieldActions from './hooks/useShieldActions.js';
 import usePings from './hooks/usePings.js';
 import useUpdateOffer, { downloadAndInstall, installUpdate, cancelUpdateDownload, cancelAutoInstall } from './hooks/useUpdateOffer.js';
 import useGlobalShortcuts from './hooks/useGlobalShortcuts.js';
+import useCommands from './hooks/useCommands.js';
 import useWindowChrome from './hooks/useWindowChrome.js';
 import useReducedMotion from './hooks/useReducedMotion.js';
+import useSidebarWidth from './hooks/useSidebarWidth.js';
+
+const NAV_TABS = [
+  { id: 'servers', label: 'اتصال', icon: 'wifi' },
+  { id: 'routing', label: 'مسیریابی', icon: 'filter' },
+  { id: 'insights', label: 'مصرف', icon: 'history' },
+  { id: 'settings', label: 'تنظیمات', icon: 'settings' },
+];
 
 // ---- The renderer's composition root ----
 //
@@ -49,7 +61,7 @@ export default function App() {
   const {
     profiles, subscriptions, activeProfileId, connectionMode, connectionState,
     connectedAt, settings, appInfo, updaterStatus, shield, shieldProgress,
-    soulMode, soulCount, soulProgress, activeSoulProfile, systemProxy,
+    soulMode, soulProgress, activeSoulProfile, systemProxy,
     killSwitchBlocking, routing, routingNeedsReconnect, health, failover,
     failoverEvent,
   } = main;
@@ -64,15 +76,32 @@ export default function App() {
   const pinger = usePings();
   const { updateOffered, handleDismissUpdate } = useUpdateOffer(updaterStatus);
   const chrome = useWindowChrome();
+  const sidebar = useSidebarWidth();
   useReducedMotion(settings?.reduceMotion);
 
   const [finderOpen, setFinderOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   useGlobalShortcuts({
     finderOpen,
     setFinderOpen,
-    onAddLink: library.handleAddLink,
-    onAddSubscription: library.handleAddSubscription,
-    showToast,
+    paletteOpen,
+    setPaletteOpen,
+    onAddFromClipboard: library.handleAddFromClipboard,
+  });
+
+  // Every action the palette can run, built from the same hooks the buttons
+  // use -- so a command and its button are one implementation, not two.
+  const commands = useCommands({
+    main,
+    connection,
+    library,
+    routingActions,
+    settingsActions,
+    systemProxyActions,
+    pinger,
+    tab,
+    setTab,
+    setFinderOpen,
   });
 
   // The tray's "open settings" item -- a navigation event, not state, so it
@@ -106,19 +135,20 @@ export default function App() {
       };
     }
     if (soulMode) {
-      return {
-        name: 'سرورهای سول کانکشن',
-        detail: soulCount ? `${soulCount} سرور — انتخاب خودکار بهترین` : 'انتخاب خودکار بهترین',
-      };
+      return { name: 'سرورهای سول کانکشن' };
     }
     if (settings?.autoSelectBestServer && profiles.length > 0) {
       return { name: 'انتخاب خودکار بهترین سرور', detail: `از میان ${profiles.length} کانفیگ` };
     }
     return null;
-  }, [activeProfile, soulMode, soulCount, settings?.autoSelectBestServer, profiles.length]);
+  }, [activeProfile, soulMode, settings?.autoSelectBestServer, profiles.length]);
 
   return (
-    <div className={`app-shell ${chrome.windowMaximized ? 'maximized' : ''}`}>
+    <div
+      className={`app-shell ${chrome.windowMaximized ? 'maximized' : ''} ${sidebar.dragging ? 'resizing' : ''}`}
+      ref={sidebar.shellRef}
+      style={{ '--sidebar-w': `${sidebar.width}px` }}
+    >
       <TitleBar
         maximized={chrome.windowMaximized}
         onMinimize={chrome.minimize}
@@ -127,19 +157,8 @@ export default function App() {
       />
       <div className="workspace">
         <aside className="sidebar">
-          <header className="sidebar-head">
-            <img className="mark" src="./icon.png" alt="" />
-            <div className="brand">
-              <span className="brand-name">Soul Connection</span>
-              <span className="brand-sub">
-                {profiles.length ? `${profiles.length} کانفیگ` : 'کلاینت V2Ray / Xray'}
-              </span>
-            </div>
-          </header>
-
           <SoulPoolEntry
             enabled={soulMode}
-            count={soulCount}
             connectionState={connectionState}
             progress={soulProgress}
             activeSoulProfile={activeSoulProfile}
@@ -164,13 +183,13 @@ export default function App() {
             onPingAll={pinger.handlePingAll}
             pingSweep={pinger.pingSweep}
             onCancelPingAll={pinger.handleCancelPingAll}
-            onDismissPingSweep={pinger.handleDismissPingSweep}
             onAdd={library.openAdd}
             onRefreshSubscription={library.handleRefreshSubscription}
             onUpdateAllSubscriptions={library.handleUpdateAllSubscriptions}
             onDeleteSubscription={library.handleDeleteSubscription}
             onConnectTo={connection.handleConnectTo}
             onDisconnect={connection.handleDisconnect}
+            onToggleFavorite={library.handleToggleFavorite}
             onRenameProfile={library.handleRenameProfile}
             onEditProfile={library.handleEditProfile}
             onUpdateSubscription={library.handleUpdateSubscription}
@@ -194,45 +213,75 @@ export default function App() {
 
           {profiles.length > 0 && (
             <footer className="sidebar-foot">
-              <button className="btn primary add-btn" onClick={library.openAdd}>
-                <Icon name="plus" size={15} />
+              <button className="btn add-btn" onClick={library.openAdd}>
+                <Icon name="plus" size={14} />
                 افزودن کانفیگ
               </button>
               <button
                 aria-label="سرور یاب هوشمند"
-                className="icon-btn tall"
+                className="btn finder-foot-btn"
                 onClick={() => setFinderOpen(true)}
                 title="سرور یاب هوشمند (Ctrl+K)"
               >
-                <Icon name="radar" size={15} />
+                <Icon name="radar" size={14} />
+                سرور یاب
               </button>
             </footer>
           )}
         </aside>
 
+        {/* The sidebar's inner edge, and the only control in the app whose
+            whole job is a number. `separator` with an orientation and a value
+            is what makes it answer arrow keys as well as a drag -- see
+            useSidebarWidth. The 5px hit area straddles the border so the
+            cursor changes slightly before the edge, which is what stops it
+            feeling like a pixel you have to hunt for. */}
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="تغییر عرض نوار کناری"
+          aria-valuenow={sidebar.width}
+          aria-valuemin={sidebar.min}
+          aria-valuemax={sidebar.max}
+          tabIndex={0}
+          title="برای تغییر عرض بکش — دابل‌کلیک برای بازگشت به حالت پیش‌فرض"
+          onPointerDown={sidebar.onPointerDown}
+          onKeyDown={sidebar.onKeyDown}
+          onDoubleClick={sidebar.reset}
+        >
+          <span className="sidebar-resizer-grip" aria-hidden="true" />
+        </div>
+
         <main className="main">
           <header className="main-head">
-            <h1 className="main-title">
-              {tab === 'settings' ? 'تنظیمات' : tab === 'routing' ? 'قوانین مسیریابی' : 'کنترل اتصال'}
-            </h1>
+            <nav className="main-nav" aria-label="بخش‌های برنامه">
+              {NAV_TABS.map((item) => {
+                const active = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    className={`main-nav-tab ${active ? 'active' : ''}`}
+                    onClick={() => setTab(item.id)}
+                  >
+                    <Icon name={item.icon} size={14} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
             <div className="main-head-actions">
               <button
-                aria-label={tab === 'routing' ? 'بازگشت به کنترل اتصال' : 'قوانین مسیریابی'}
-                aria-pressed={tab === 'routing'}
-                className={`icon-btn ghost ${tab === 'routing' ? 'active' : ''}`}
-                onClick={() => setTab(tab === 'routing' ? 'servers' : 'routing')}
-                title={tab === 'routing' ? 'بازگشت به کنترل اتصال' : 'قوانین مسیریابی'}
+                aria-label="فرامین و جستجوی سریع"
+                className="cmd-trigger"
+                onClick={() => setPaletteOpen(true)}
+                title="فرامین و جستجوی سریع (Ctrl+Shift+P)"
               >
-                <Icon name={tab === 'routing' ? 'close' : 'filter'} size={16} />
-              </button>
-              <button
-                aria-label={tab === 'settings' ? 'بازگشت به کنترل اتصال' : 'تنظیمات'}
-                aria-pressed={tab === 'settings'}
-                className={`icon-btn ghost ${tab === 'settings' ? 'active' : ''}`}
-                onClick={() => setTab(tab === 'settings' ? 'servers' : 'settings')}
-                title={tab === 'settings' ? 'بازگشت به کنترل اتصال' : 'تنظیمات'}
-              >
-                <Icon name={tab === 'settings' ? 'close' : 'settings'} size={16} />
+                <Icon name="search" size={13} />
+                <span>جستجو</span>
+                <kbd className="mono">Ctrl+Shift+P</kbd>
               </button>
             </div>
           </header>
@@ -256,9 +305,21 @@ export default function App() {
                 systemProxy={systemProxy}
                 onToast={showToast}
               />
+              {/* The last minute of the tunnel. Renders nothing at all while
+                  disconnected, exactly like TunnelStatus above it, so the idle
+                  screen is untouched. */}
+              <TrafficGraph connectionState={connectionState} />
             </>
+          ) : tab === 'insights' ? (
+            <div className="settings-pane" key="insights">
+              <UsageInsights
+                connectionState={connectionState}
+                onUpdateSettings={settingsActions.handleUpdateSettings}
+                onToast={showToast}
+              />
+            </div>
           ) : tab === 'routing' ? (
-            <div className="settings-pane">
+            <div className="settings-pane" key="routing">
               <RoutingRules
                 routing={routing}
                 connectionState={connectionState}
@@ -274,7 +335,7 @@ export default function App() {
               />
             </div>
           ) : (
-            <div className="settings-pane">
+            <div className="settings-pane" key="settings">
               {settings && (
                 <SettingsView
                   settings={settings}
@@ -342,6 +403,18 @@ export default function App() {
           />
         </main>
       </div>
+
+      {paletteOpen && (
+        <CommandPalette
+          commands={commands}
+          profiles={profiles}
+          activeProfileId={activeProfileId}
+          connectionState={connectionState}
+          onConnectTo={connection.handleConnectTo}
+          onClose={() => setPaletteOpen(false)}
+          onToast={showToast}
+        />
+      )}
 
       {finderOpen && (
         <ServerFinder

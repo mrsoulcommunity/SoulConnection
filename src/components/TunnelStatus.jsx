@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Icon from './Icon.jsx';
-import { isoToFlag, countryNameFa } from '../utils/geo.js';
+import { countryNameFa } from '../utils/geo.js';
 import { qualityForMs } from '../utils/ping.js';
 import * as telemetry from '../telemetryStore.js';
 
@@ -64,10 +64,10 @@ function ago(at, now) {
 }
 
 function locationOf(status) {
-  const flag = isoToFlag(status.countryCode);
+  const code = status.countryCode ? String(status.countryCode).toUpperCase() : null;
   const country = countryNameFa(status.countryCode) || status.country || status.countryCode;
   if (!country && !status.city) return null;
-  return { flag, text: [status.city, country].filter(Boolean).join('، ') };
+  return { code, text: [status.city, country].filter(Boolean).join('، ') };
 }
 
 function QualityBars({ bars, tone }) {
@@ -223,7 +223,7 @@ function TunnelStatus({ connectionState, activeProfile, systemProxy, onToast }) 
             <span className={`tunnel-chip ${phase} slim`}>{stateLabel}</span>
             {hasIp ? (
               <button aria-label={`کپی نشانی ${status.ip}`} className="tunnel-summary-ip mono" onClick={copyIp} title="برای کپی کلیک کن" type="button">
-                {location?.flag && <span className="tunnel-flag">{location.flag}</span>}
+                {location?.code && <span className="country-badge mono">{location.code}</span>}
                 <span className="tunnel-ip">{status.ip}</span>
               </button>
             ) : (
@@ -301,7 +301,7 @@ function TunnelStatus({ connectionState, activeProfile, systemProxy, onToast }) 
             <Field label="موقعیت خروجی">
               {location ? (
                 <>
-                  {location.flag && <span className="tunnel-flag">{location.flag}</span>}
+                  {location.code && <span className="country-badge mono">{location.code}</span>}
                   <span className="tunnel-ellipsis">{location.text}</span>
                 </>
               ) : hasIp ? '—' : <span className="tunnel-skeleton" />}
@@ -315,12 +315,13 @@ function TunnelStatus({ connectionState, activeProfile, systemProxy, onToast }) 
 
             <Field label="کیفیت اتصال" className="quality">
               <QualityBars bars={quality.bars} tone={quality.tone} />
-              <span className={`tunnel-ellipsis tone-${quality.tone}`}>
-                {quality.label}
-                {typeof latencyMs === 'number' && latencyMs >= 0 && (
-                  <span className="tq-ms mono"> · {latencyMs}ms</span>
-                )}
-              </span>
+              <span className={`tq-text tone-${quality.tone}`}>{quality.label}</span>
+              {typeof latencyMs === 'number' && latencyMs >= 0 && (
+                <>
+                  <span className="tq-sep" aria-hidden="true">·</span>
+                  <span className="tq-ms mono">{latencyMs}ms</span>
+                </>
+              )}
             </Field>
 
             {/* Verified against the Windows registry by the main process, so

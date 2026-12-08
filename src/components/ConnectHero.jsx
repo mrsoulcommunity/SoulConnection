@@ -34,18 +34,16 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
 
   return (
     <section className={`stage ${phase}`}>
-      <div className="aurora aurora-idle" aria-hidden="true" />
-      <div className="aurora aurora-live" aria-hidden="true" />
+      <div className="stage-glow" aria-hidden="true" />
 
       <div className={`ring-wrap ${phase}`}>
-        <div className="ring-halo" aria-hidden="true" />
         <svg className="ring-svg" viewBox="0 0 200 200" aria-hidden="true">
           <circle className="ring-track" cx="100" cy="100" r="88" />
           <circle className="ring-spin" cx="100" cy="100" r="88" />
           <circle className="ring-arc" cx="100" cy="100" r="88" />
         </svg>
         <button className="connect-btn" onClick={onToggle} disabled={busy} aria-busy={busy || undefined}>
-          <Icon name="power" size={32} strokeWidth={2.2} />
+          <Icon name="power" size={28} strokeWidth={2} />
           <span className="label">{LABELS[phase]}</span>
         </button>
       </div>
@@ -72,7 +70,12 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
           <>
             <span className="name">{target.name}</span>
             {target.detail && (
-              <span className={`addr ${target.mono ? 'mono' : ''}`}>{target.detail}</span>
+              <>
+                <span className="sep" aria-hidden="true">·</span>
+                <bdi className={`addr ${target.mono ? 'mono' : ''}`} dir={target.mono ? 'ltr' : 'auto'}>
+                  {target.detail}
+                </bdi>
+              </>
             )}
           </>
         ) : (
@@ -91,7 +94,7 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
           disabled={modeLocked}
           onClick={() => onSetMode('proxy')}
         >
-          پروکسی سیستم
+          حالت پروکسی
         </button>
         <button
           className={`mode-pill ${connectionMode === 'tun' ? 'active' : ''}`}
