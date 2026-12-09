@@ -1,7 +1,7 @@
 {
   "name": "soul-connection",
   "productName": "Soul Connection",
-  "version": "1.4.9",
+  "version": "1.5.0",
   "description": "A modern V2Ray/Xray client for Windows",
   "main": "electron/main.cjs",
   "author": "Soul",
