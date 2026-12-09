@@ -339,6 +339,21 @@ function ServerList({
   const [testModal, setTestModal] = useState(null); // { sub, mode, autoConnectBest }
   // The scroller a windowed group measures itself against. See VirtualCards.
   const listRef = useRef(null);
+  const scrollTimerRef = useRef(null);
+
+  const handleListScroll = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    el.classList.add('is-scrolling');
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      el.classList.remove('is-scrolling');
+    }, 900);
+  }, []);
+
+  useEffect(() => () => {
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+  }, []);
 
   // "Restore Previous Session" -- reports query/sortBy/collapsed up (debounced)
   // whenever they change, so App.jsx can persist them; a no-op when the
@@ -619,7 +634,7 @@ function ServerList({
         </button>
       </div>
 
-      <div className="list" ref={listRef}>
+      <div className="list" ref={listRef} onScroll={handleListScroll}>
         {/* A filter that matches nothing used to render an empty box and no
             explanation -- indistinguishable from the list having failed to
             load. The toolbar stays put so the way out is where the way in was. */}

@@ -480,6 +480,12 @@ button:disabled { cursor: default; }
 .update-all-btn:hover { border-color: var(--signal-dim); color: var(--text); }
 .update-all-btn:disabled { opacity: 0.5; }
 
+@property --sb-alpha {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 .list {
   overflow-y: auto;
   overflow-x: hidden;
@@ -488,10 +494,28 @@ button:disabled { cursor: default; }
   flex-direction: column;
   gap: 10px;
   padding-bottom: 10px;
-  /* The scrollbar lives in the sidebar's own margin, reserved whether or not it
-     is showing, so rows share both edges with the controls above them. */
-  margin-inline-end: -8px;
+  /* Minimal 4px thumb positioned in the outer sidebar margin with 6px breathing
+     room from the cards, hidden at rest and fading in only while scrolling. */
+  margin-inline-end: -10px;
+  padding-inline-end: 6px;
   scrollbar-gutter: stable;
+  --sb-alpha: 0;
+  transition: --sb-alpha 380ms ease;
+}
+.list.is-scrolling {
+  --sb-alpha: 0.22;
+  transition: --sb-alpha 120ms ease-out;
+}
+.list::-webkit-scrollbar {
+  width: 4px;
+}
+.list::-webkit-scrollbar-thumb {
+  background: rgba(236, 239, 245, var(--sb-alpha));
+  border-radius: 999px;
+}
+.list.is-scrolling::-webkit-scrollbar-thumb:hover,
+.list::-webkit-scrollbar-thumb:active {
+  background: rgba(236, 239, 245, 0.36);
 }
 
 /* Shown when a filter matches nothing. Quieter than `.empty-state` on purpose:
@@ -1208,6 +1232,7 @@ button:disabled { cursor: default; }
 }
 .server-card .ping.na,
 .server-card .ping.busy,
+.server-card .ping.measuring,
 .server-card .ping.measuring.na {
   color: var(--text-dim);
   background: rgba(124, 152, 160, 0.2);
