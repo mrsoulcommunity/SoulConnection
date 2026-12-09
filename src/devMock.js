@@ -182,7 +182,7 @@ export function installDevMock() {
   // Mirrors the real controller's split: persisted intent vs what the "system"
   // actually has. `spActive` is only ever true when a tunnel is up, which is
   // what makes the pending state visible while developing in a browser.
-  let spDesired = false;
+  let spDesired = true; // same default as main's store: proxy mode must actually proxy
   let spActive = false;
   let spError = null;
   let state = {

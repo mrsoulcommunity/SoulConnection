@@ -103,9 +103,30 @@ function SweepRing({ done, total, stopping }) {
 const SORT_OPTIONS = [
   { value: 'default', label: 'پیش‌فرض' },
   { value: 'fav', label: 'موردعلاقه‌ها' },
-  { value: 'ping', label: 'پینگ' },
+  { value: 'ping', label: 'کمترین پینگ' },
   { value: 'name', label: 'نام' },
 ];
+
+// The chosen order outlives the window. It used to live only in component
+// state (or in the optional "restore previous session" blob), so anyone who
+// sorted by ping found the list back in its original order after every launch
+// and reasonably concluded the sort did not exist.
+const SORT_KEY = 'soul.sidebar.sort.v1';
+
+function loadSort() {
+  try {
+    const v = localStorage.getItem(SORT_KEY);
+    return SORT_OPTIONS.some((o) => o.value === v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSort(v) {
+  try {
+    localStorage.setItem(SORT_KEY, v);
+  } catch {}
+}
 
 // Memoized so a ping/traffic tick that changes one card's `ms` (or unrelated
 // App state) doesn't re-render every other card in a list that can run into
@@ -330,7 +351,11 @@ function ServerList({
   initialQuery, initialSortBy, initialCollapsed, onSessionChange,
 }) {
   const [query, setQuery] = useState(initialQuery || '');
-  const [sortBy, setSortBy] = useState(initialSortBy || 'default');
+  const [sortBy, setSortByState] = useState(() => initialSortBy || loadSort() || 'default');
+  const setSortBy = useCallback((v) => {
+    setSortByState(v);
+    saveSort(v);
+  }, []);
   const [collapsed, setCollapsed] = useState(initialCollapsed || {});
   const [pinnedSubIds, setPinnedSubIds] = useState(loadPinnedSubs);
   const [ctxMenu, setCtxMenu] = useState(null);
@@ -430,6 +455,21 @@ function ServerList({
   }, [activeProfileId, connectionState, onDisconnect, onConnectTo, onPing, onToggleFavorite, requestDeleteProfile, copyText]);
 
   const sweeping = !!pingSweep && pingSweep.running;
+
+  // Measuring every server is asking "which one is fastest?", so when a full
+  // sweep finishes the list answers it -- but only from the untouched default
+  // order. Someone who chose "name" or "favourites" made a choice, and a sweep
+  // finishing is not a reason to overrule it. Waits for the END of the sweep:
+  // re-sorting while results land would shuffle rows under the cursor.
+  const wasSweepingRef = useRef(false);
+  useEffect(() => {
+    const was = wasSweepingRef.current;
+    wasSweepingRef.current = sweeping;
+    if (was && !sweeping && pingSweep && !pingSweep.cancelled && pingSweep.ok > 0
+        && pingSweep.scope === 'all' && sortBy === 'default') {
+      setSortBy('ping');
+    }
+  }, [sweeping, pingSweep, sortBy, setSortBy]);
 
   const handleSubRealPing = useCallback((sub, items) => {
     if (sweeping) {

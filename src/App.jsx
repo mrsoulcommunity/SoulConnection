@@ -307,6 +307,23 @@ export default function App() {
                 onToggle={connection.handleToggleConnect}
                 onSetMode={connection.handleSetMode}
               />
+              {/* In proxy mode the tunnel is only a local port until Windows is
+                  pointed at it. Connected with that switched off, nothing on
+                  the machine uses the tunnel -- say so here, where the user is
+                  looking, with the fix one click away rather than in
+                  Settings > Network. */}
+              {connectionState === 'connected' && connectionMode === 'proxy'
+                && !systemProxy.desired && !systemProxy.active && (
+                <button
+                  type="button"
+                  className="sysproxy-hint"
+                  onClick={() => systemProxyActions.handleSystemProxySetDesired(true)}
+                  title="پروکسی سیستم خاموش است و برنامه‌ها از تانل استفاده نمی‌کنند — برای روشن‌کردن کلیک کن"
+                >
+                  <Icon name="info" size={12} />
+                  پروکسی سیستم خاموش است · برای استفاده از تانل روشنش کن
+                </button>
+              )}
               {/* Bottom telemetry dock (TunnelStatus + TrafficGraph): closed by default,
                   with a hover-revealed centered handle near the bottom bar. */}
               <div className={`telemetry-dock ${dockOpen ? 'open' : 'collapsed'}`}>

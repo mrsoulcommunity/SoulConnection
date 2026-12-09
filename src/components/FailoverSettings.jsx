@@ -118,7 +118,7 @@ export default function FailoverSettings({ settings, health, failover, onUpdate 
       <Section title="جابه‌جایی خودکار سرور" icon="shield" description="بازیابی خودکار وقتی سرور فعلی خراب می‌شود">
         <Toggle
           label="جابه‌جایی خودکار هنگام افت کیفیت"
-          hint="اگر پینگ، پکت‌لاس یا جیتر در چند بررسی پیاپی بد بماند، به سرور بهتری منتقل می‌شوی"
+          hint="اگر پینگ، پکت‌لاس یا جیتر در چند بررسی پیاپی بد بماند، به سرور بهتری منتقل می‌شوی. سروری که خودت دستی انتخاب کرده‌ای فقط وقتی عوض می‌شود که کاملاً قطع شود، نه به‌خاطر کندی"
           checked={!!settings.failoverEnabled}
           onChange={(v) => onUpdate({ failoverEnabled: v })}
         />

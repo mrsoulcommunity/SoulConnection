@@ -2471,6 +2471,26 @@ button:disabled { cursor: default; }
   flex-shrink: 0;
   white-space: nowrap;
 }
+/* Shown on the connect screen itself (the telemetry dock is closed by
+   default), when proxy mode is connected but Windows is not pointed at it. */
+.sysproxy-hint {
+  align-self: center;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: var(--fs-2);
+  font-weight: 700;
+  color: var(--warn);
+  background: rgba(229, 170, 66, 0.12);
+  cursor: pointer;
+}
+.sysproxy-hint:hover { background: rgba(229, 170, 66, 0.2); }
 @container (max-width: 580px) {
   .tunnel-summary-sp span, .tunnel-summary-q .tq-label { display: none; }
 }

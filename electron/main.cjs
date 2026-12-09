@@ -154,7 +154,15 @@ const store = new JsonStore(path.join(userDataDir, 'profiles.json'), {
   // tunnel". Deliberately not "is it on right now": that is read back from the
   // Windows registry by SystemProxyController, which is the only thing allowed
   // to answer it. Intent survives disconnect and restart; application does not.
-  systemProxyDesired: false,
+  //
+  // On by default, because the first mode the app offers is literally called
+  // "system proxy". With this off, a fresh install connected in that mode,
+  // showed a green tunnel, and left every browser talking to the network
+  // directly -- the app listened on a local port that Windows had never been
+  // told about, and the only way to find the switch was Settings > Network.
+  // That reads as "proxy mode doesn't work, only tunnel does". Installs that
+  // already ran have their own value persisted and keep it.
+  systemProxyDesired: true,
   systemProxySaved: null,      // the user's own proxy config, parked while ours is active
   systemProxyKnownPorts: [],   // ports we have written, so leftovers stay recognisable
   // One line per finished tunnel, newest first -- see lib/sessionLog.cjs. Its

@@ -8,6 +8,10 @@
 // oscillates between two servers, tearing the connection down every thirty
 // seconds because one of them was 4ms better for a moment.
 //
+// A fifth rule sits above the brakes: a server the user picked by hand is only
+// abandoned when it is dead ('lost'), never for being merely slow or jittery.
+// See _evaluate().
+//
 // Four independent brakes:
 //   1. consecutive checks   one bad sample is a hiccup, not a degraded link.
 //   2. a real margin        the alternative must be clearly better, in points
@@ -91,6 +95,7 @@ class FailoverController extends EventEmitter {
     this.banned = new Map(); // profileId -> banned-until timestamp
     this.switchTimes = [];
     this.switching = false;
+    this.manual = false;
     this.lastEvent = null;
     this._onActive = (health) => this._evaluate(health);
     monitor.on('active', this._onActive);
@@ -108,8 +113,12 @@ class FailoverController extends EventEmitter {
 
   // Called when a session ends for any reason, so a new session starts from a
   // clean slate but keeps the anti-flapping history (bans, rate limit).
-  resetSession() {
+  //
+  // `manual` says the user picked this server themselves. That choice is not
+  // the engine's to overrule on a hunch: see _evaluate().
+  resetSession({ manual = false } = {}) {
     this.reset();
+    this.manual = !!manual;
   }
 
   mode() {
@@ -139,7 +148,18 @@ class FailoverController extends EventEmitter {
     const conf = this.getConfig() || {};
     if (!conf.enabled || this.switching) return;
 
-    const reason = judge(health, cfg);
+    // A server the user chose by hand is only abandoned when it is DEAD.
+    //
+    // This used to treat it like any other: pick a server, and a few probes
+    // later -- a first measurement that happened to be slow, a jitter spike
+    // while the tunnel routes were still settling -- the app disconnected it
+    // and moved to whichever backup scored best. From the chair that looks like
+    // "I selected one server and the app connected to another by itself", and
+    // it is the one behaviour a manual choice must never have. Degradation is
+    // the user's call to make; a link with no answers at all is not.
+    let reason = judge(health, cfg);
+    if (reason && this.manual && reason !== 'lost') reason = null;
+
     if (!reason) {
       this.badStreak = 0;
       this.lastReason = null;

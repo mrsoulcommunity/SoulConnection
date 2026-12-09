@@ -494,3 +494,23 @@ test('shutdown disconnects and withdraws even if the disconnect throws', async (
   assert.equal(withdrew, 1);
   assert.equal(routesTornDown, 1);
 });
+
+// Failover may replace a server the app chose, but not one the user picked --
+// so the core has to tell it which one this is, every time a session starts.
+test('failover is told whether the live server was the user\'s own choice', async () => {
+  const origins = [];
+  const failover = Object.assign(new EventEmitter(), {
+    resetSession(opts) { origins.push(opts && opts.manual); },
+    snapshot: () => ({}),
+    noteSwitchResult: () => ({}),
+  });
+  const { core } = makeCore({ failover });
+
+  await core.connect('a');                          // the user clicked it
+  await core.connect('b', { reason: 'failover' });  // the engine moved
+  await core.connect('a', { reason: 'best' });      // a best-server sweep chose it
+  await core.connect('b');                          // the user clicked again
+
+  const manual = origins.filter((o) => typeof o === 'boolean');
+  assert.deepStrictEqual(manual, [true, false, false, true]);
+});

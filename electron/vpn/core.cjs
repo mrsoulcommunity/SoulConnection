@@ -137,6 +137,10 @@ class VpnCore extends EventEmitter {
     });
 
     this.healthSession = null;
+    // The server the user last picked by hand, while it is still the live one.
+    // Failover reads it through _updateHealth: it may replace a server the app
+    // chose, but not one the user did unless that server has gone dead.
+    this.manualProfileId = null;
     this.retiring = false;
     this.missingBinaryMessage = deps.missingBinaryMessage || 'xray not found';
 
@@ -318,6 +322,14 @@ class VpnCore extends EventEmitter {
         this.store.set('activeProfileId', profileId);
         this.store.set('activeMode', mode);
         this._stampLastUsed(profileId);
+
+        // Whose choice is this server? The user's when they asked for it by
+        // name -- the sidebar, the tray, the finder -- and the app's when it
+        // picked (best-server sweep, failover, the Soul pool). A reconnect after
+        // a drop keeps whichever it was, but only for the same server: if the
+        // pool re-selected, that is a new choice made by the app.
+        if (reason === 'user') this.manualProfileId = profileId;
+        else if (reason !== 'reconnect') this.manualProfileId = null;
 
         this.machine.to('connected', { reason });
         this.reconnectPolicy.reset();
@@ -584,7 +596,7 @@ class VpnCore extends EventEmitter {
       return;
     }
     const s = this.getSettings();
-    this.failover.resetSession();
+    this.failover.resetSession({ manual: this.manualProfileId === session.profileId });
     this.health.startActive({ intervalMs: this.probeCadence(s) });
     if (s.backupMonitoring && s.failoverEnabled) {
       this.health.startBackup({ getCandidates: () => this.getFailoverCandidates(MAX_FAILOVER_CANDIDATES) });
