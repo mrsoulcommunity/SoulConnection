@@ -155,7 +155,7 @@ class TunNetwork {
     const adapter = await waitForAdapter(adapterName);
     if (!adapter) {
       throw new Error(
-        `آداپتور تونل («${adapterName}») ساخته نشد. مطمئن شوید برنامه با دسترسی مدیر اجرا شده است.`
+        `آداپتور تانل («${adapterName}») ساخته نشد. مطمئن شوید برنامه با دسترسی مدیر اجرا شده است.`
       );
     }
     const ifIndex = adapter.ifIndex;
@@ -194,7 +194,7 @@ class TunNetwork {
     }
     if (!r.ok) {
       await this.teardown();
-      throw new Error(`تنظیم آدرس روی آداپتور تونل ناموفق بود: ${(r.err || r.out).trim().slice(0, 200)}`);
+      throw new Error(`تنظیم آدرس روی آداپتور تانل ناموفق بود: ${(r.err || r.out).trim().slice(0, 200)}`);
     }
 
     // 2. DNS on the tunnel adapter. Queries are hijacked by xray's routing
@@ -223,7 +223,7 @@ class TunNetwork {
       const rr = await run('route', ['add', dest, 'mask', mask, gateway, 'metric', String(metric), 'if', String(ifIndex)]);
       if (!rr.ok) {
         await this.teardown();
-        throw new Error(`افزودن مسیر تونل ناموفق بود: ${(rr.err || rr.out).trim().slice(0, 200)}`);
+        throw new Error(`افزودن مسیر تانل ناموفق بود: ${(rr.err || rr.out).trim().slice(0, 200)}`);
       }
     }
 

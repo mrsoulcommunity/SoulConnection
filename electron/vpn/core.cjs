@@ -494,7 +494,7 @@ class VpnCore extends EventEmitter {
     if (!shouldReconnect) return;
 
     if (!this.getSettings().autoReconnect) {
-      this.notify('اتصال قطع شد', 'تونل به‌طور غیرمنتظره قطع شد.', 'connection');
+      this.notify('اتصال قطع شد', 'تانل به‌طور غیرمنتظره قطع شد.', 'connection');
       return;
     }
 

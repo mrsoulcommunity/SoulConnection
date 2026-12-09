@@ -102,11 +102,11 @@ function upsert(id, patch) {
 }
 
 const PHASE_LABELS = {
-  boot: 'راه‌اندازی تونل آزمایشی',
+  boot: 'راه‌اندازی تانل آزمایشی',
   reach: 'بررسی دسترسی به سرور',
   handshake: 'دست‌دادن TLS و برقراری پروتکل',
   probe: 'سنجش تاخیر واقعی',
-  warmup: 'گرم‌کردن تونل',
+  warmup: 'گرم‌کردن تانل',
   download: 'سنجش سرعت دانلود',
   upload: 'سنجش سرعت آپلود',
 };

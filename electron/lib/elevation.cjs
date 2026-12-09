@@ -2,10 +2,17 @@
 const { execFile } = require('child_process');
 
 // "net session" only succeeds when the current process holds admin rights --
-// a standard, dependency-free way to check elevation on Windows.
+// a standard, dependency-free way to check elevation on Windows. A process's
+// elevation token never changes after startup, so caching the probe avoids
+// spawning a child process every time the user switches to TUN or Kill Switch.
+let cachedElevation = null;
 function isElevated() {
+  if (cachedElevation !== null) return Promise.resolve(cachedElevation);
   return new Promise((resolve) => {
-    execFile('net', ['session'], { windowsHide: true }, (err) => resolve(!err));
+    execFile('net', ['session'], { windowsHide: true }, (err) => {
+      cachedElevation = !err;
+      resolve(cachedElevation);
+    });
   });
 }
 

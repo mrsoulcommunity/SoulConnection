@@ -5,8 +5,8 @@
 
 export const MODES = [
   { key: 'ping', icon: 'signal', title: 'پینگ شبکه', desc: 'ICMP و TCP — سریع، فقط تاخیر شبکه' },
-  { key: 'real', icon: 'radar', title: 'پینگ واقعی', desc: 'اتصال واقعی با کانفیگ و سنجش تاخیر از داخل تونل' },
-  { key: 'speed', icon: 'gauge', title: 'تست سرعت', desc: 'بنچمارک دانلود و آپلود از داخل تونل' },
+  { key: 'real', icon: 'radar', title: 'پینگ واقعی', desc: 'اتصال واقعی با کانفیگ و سنجش تاخیر از داخل تانل' },
+  { key: 'speed', icon: 'gauge', title: 'تست سرعت', desc: 'بنچمارک دانلود و آپلود از داخل تانل' },
 ];
 
 export const SORTS = [
@@ -24,11 +24,11 @@ export const SORTS = [
 ];
 
 export const PHASE_SHORT = {
-  boot: 'راه‌اندازی تونل…',
+  boot: 'راه‌اندازی تانل…',
   reach: 'بررسی دسترسی…',
   handshake: 'دست‌دادن TLS…',
   probe: 'سنجش تاخیر…',
-  warmup: 'گرم‌کردن تونل…',
+  warmup: 'گرم‌کردن تانل…',
   download: 'سنجش دانلود…',
   upload: 'سنجش آپلود…',
 };

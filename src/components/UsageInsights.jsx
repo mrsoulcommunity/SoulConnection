@@ -27,7 +27,7 @@ const timeFmt = new Intl.DateTimeFormat('fa-IR-u-nu-latn', { hour: '2-digit', mi
 
 const REASON_TEXT = {
   user: 'قطع توسط کاربر',
-  drop: 'افت تونل',
+  drop: 'افت تانل',
   failover: 'جابه‌جایی خودکار',
   switch: 'تعویض سرور',
   quit: 'بستن برنامه',

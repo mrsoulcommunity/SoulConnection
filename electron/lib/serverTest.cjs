@@ -267,7 +267,7 @@ async function realPing(profile, { xrayBin, xrayAssetDir, workRoot, signal, emit
     const firstMs = await probeViaProxy(tunnel.httpPort, 15000, signal);
     throwIfAborted(signal);
     if (firstMs < 0) {
-      const err = new Error('تونل برقرار شد ولی هیچ ترافیکی از آن عبور نکرد');
+      const err = new Error('تانل برقرار شد ولی هیچ ترافیکی از آن عبور نکرد');
       err.code = 'TUNNEL_DEAD';
       throw err;
     }
@@ -284,7 +284,7 @@ async function realPing(profile, { xrayBin, xrayAssetDir, workRoot, signal, emit
     }
     const ok = samples.filter((s) => s > 0);
     if (!ok.length) {
-      const err = new Error('درخواست‌های عبوری از تونل پاسخی نگرفتند');
+      const err = new Error('درخواست‌های عبوری از تانل پاسخی نگرفتند');
       err.code = 'TUNNEL_DEAD';
       throw err;
     }
@@ -511,7 +511,7 @@ async function speedTest(profile, { xrayBin, xrayAssetDir, workRoot, signal, emi
       if (ms > 0) warm.push(ms);
     }
     if (!warm.length) {
-      const err = new Error('تونل برقرار شد ولی ترافیک از آن عبور نکرد');
+      const err = new Error('تانل برقرار شد ولی ترافیک از آن عبور نکرد');
       err.code = 'TUNNEL_DEAD';
       throw err;
     }

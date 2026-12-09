@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import useDialogChrome from '../hooks/useDialogChrome.js';
+import { maskServerAddress } from '../utils/format.js';
 import { rankMatches, matchSlice } from '../utils/commandMatch.mjs';
 
 // ---- The command palette (Ctrl+Shift+P) ----
@@ -282,11 +283,11 @@ export default function CommandPalette({
                     </span>
                     <span className="cp-row-text">
                       <span className="cp-row-title">
-                        <Marked text={isServer ? (row.profile.name || row.profile.address) : row.cmd.title} query={query} />
+                        <Marked text={isServer ? (row.profile.name || maskServerAddress(row.profile.address)) : row.cmd.title} query={query} />
                         {live && <span className="cp-row-live">متصل</span>}
                       </span>
                       {isServer ? (
-                        <span className="cp-row-hint mono">{row.profile.address}:{row.profile.port}</span>
+                        <span className="cp-row-hint mono">{maskServerAddress(row.profile.address, row.profile.port)}</span>
                       ) : row.cmd.hint ? (
                         <span className="cp-row-hint">{row.cmd.hint}</span>
                       ) : null}

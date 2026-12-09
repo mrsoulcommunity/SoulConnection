@@ -54,6 +54,10 @@ const VLESS_FLOWS = [
   { value: 'xtls-rprx-vision', label: 'xtls-rprx-vision' },
 ];
 
+const VLESS_ENCRYPTIONS = [
+  { value: 'none', label: 'بدون رمزنگاری (none)' },
+];
+
 const DEFAULT_FIELDS = {
   protocol: 'vless',
   name: '',
@@ -206,17 +210,17 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
       </Group>
 
       <Group title="آدرس سرور">
-        <Field label="Host / IP">
+        <Field label="آدرس سرور (Host / IP)">
           <input className="mono" value={fields.address} placeholder="example.com" onChange={(e) => set({ address: e.target.value })} />
         </Field>
-        <Field label="Port">
+        <Field label="پورت">
           <input className="mono" type="number" min={1} max={65535} value={fields.port} onChange={(e) => set({ port: e.target.value })} />
         </Field>
       </Group>
 
       <Group title="احراز هویت">
         {isVmessOrVless && (
-          <Field label="UUID" span>
+          <Field label="شناسه کاربری (UUID)" span>
             <input className="mono" value={fields.uuid} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" onChange={(e) => set({ uuid: e.target.value })} />
           </Field>
         )}
@@ -225,7 +229,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
             <Field label="Alter ID">
               <input className="mono" type="number" min={0} value={fields.alterId} onChange={(e) => set({ alterId: e.target.value })} />
             </Field>
-            <Field label="Security (رمزنگاری)">
+            <Field label="روش رمزنگاری">
               <SelectMenu
                 className="setting-select"
                 value={fields.scy}
@@ -237,7 +241,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
         )}
         {protocol === 'vless' && (
           <>
-            <Field label="Flow">
+            <Field label="جریان (Flow)">
               <SelectMenu
                 className="setting-select"
                 value={fields.flow}
@@ -245,8 +249,13 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
                 onChange={(val) => set({ flow: val })}
               />
             </Field>
-            <Field label="Encryption">
-              <input className="mono" value={fields.encryption} placeholder="none" onChange={(e) => set({ encryption: e.target.value })} />
+            <Field label="رمزنگاری (Encryption)">
+              <SelectMenu
+                className="setting-select"
+                value={fields.encryption || 'none'}
+                options={VLESS_ENCRYPTIONS}
+                onChange={(val) => set({ encryption: val })}
+              />
             </Field>
           </>
         )}
@@ -274,7 +283,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
 
       {protocol !== 'shadowsocks' && (
         <Group title="انتقال و شبکه">
-          <Field label="Network Type">
+          <Field label="نوع شبکه">
             <SelectMenu
               className="setting-select"
               value={network}
@@ -293,7 +302,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
             />
           </Field>
           {showHeaderType && (
-            <Field label="Header Type">
+            <Field label="نوع هدر (Header Type)">
               <SelectMenu
                 className="setting-select"
                 value={fields.headerType}
@@ -303,16 +312,16 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
             </Field>
           )}
           {showServiceName && (
-            <Field label="Service Name" span>
+            <Field label="نام سرویس (Service Name)" span>
               <input className="mono" value={fields.serviceName} onChange={(e) => set({ serviceName: e.target.value })} />
             </Field>
           )}
           {showPathHost && (
             <>
-              <Field label="Path">
+              <Field label="مسیر (Path)">
                 <input className="mono" value={fields.path} placeholder="/" onChange={(e) => set({ path: e.target.value })} />
               </Field>
-              <Field label="Host Header">
+              <Field label="هدر میزبان (Host)">
                 <input className="mono" value={fields.host} placeholder="—" onChange={(e) => set({ host: e.target.value })} />
               </Field>
             </>
@@ -322,7 +331,7 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
 
       {protocol !== 'shadowsocks' && (
         <Group title="امنیت">
-          <Field label="Security">
+          <Field label="پروتکل امنیتی">
             <SelectMenu
               className="setting-select"
               value={security}
@@ -340,10 +349,10 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
               <Field label="ALPN">
                 <input className="mono" value={fields.alpn} placeholder="h2,http/1.1" onChange={(e) => set({ alpn: e.target.value })} />
               </Field>
-              <Field label="Fingerprint">
+              <Field label="اثر انگشت (Fingerprint)">
                 <input className="mono" value={fields.fingerprint} placeholder="chrome" onChange={(e) => set({ fingerprint: e.target.value })} />
               </Field>
-              <Field label="Allow Insecure">
+              <Field label="گواهی نامعتبر">
                 <label className="custom-checkbox-row">
                   <input type="checkbox" checked={fields.allowInsecure} onChange={(e) => set({ allowInsecure: e.target.checked })} />
                   <span>گواهی نامعتبر را هم بپذیر</span>
@@ -353,13 +362,13 @@ export default function CustomConfigForm({ onSubmit, onCancel }) {
           )}
           {showReality && (
             <>
-              <Field label="Fingerprint">
+              <Field label="اثر انگشت (Fingerprint)">
                 <input className="mono" value={fields.fingerprint} placeholder="chrome" onChange={(e) => set({ fingerprint: e.target.value })} />
               </Field>
-              <Field label="Public Key">
+              <Field label="کلید عمومی (Public Key)">
                 <input className="mono" value={fields.publicKey} onChange={(e) => set({ publicKey: e.target.value })} />
               </Field>
-              <Field label="Short ID">
+              <Field label="شناسه کوتاه (Short ID)">
                 <input className="mono" value={fields.shortId} onChange={(e) => set({ shortId: e.target.value })} />
               </Field>
               <Field label="Spider X">

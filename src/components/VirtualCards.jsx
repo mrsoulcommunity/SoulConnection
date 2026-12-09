@@ -44,8 +44,8 @@ export const VIRTUALIZE_ABOVE = 100;
 
 // Used only for the first paint, before a real row has been measured. Kept in
 // step with `.server-card` / `.vc-host` in index.css.
-const FALLBACK_ROW = 50;
-const FALLBACK_GAP = 2;
+const FALLBACK_ROW = 64;
+const FALLBACK_GAP = 6;
 // Rows kept mounted beyond each edge of the viewport. Enough margin that a
 // fast flick lands on real rows rather than on a blank band waiting for the
 // next scroll event.

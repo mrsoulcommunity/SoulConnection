@@ -95,7 +95,7 @@ function SettingsSearch({ query, onChange, hits, total, category, onCategoryChan
 }
 
 export default function SettingsView({
-  settings, connectionState, profiles, appInfo, systemProxy,
+  settings, connectionState, connectionMode, profiles, appInfo, systemProxy,
   updaterStatus, onCheckForUpdates, onDownloadUpdate, onDownloadAndInstall, onInstallUpdate,
   onCancelUpdateDownload, onCancelAutoInstall, onOpenUpdateFolder,
   shield, shieldProgress, onShieldTune, onShieldCancel, onShieldClear, onShieldManualKey,
@@ -186,10 +186,10 @@ export default function SettingsView({
               />
             </Section>
 
-            <Section title="اتصال مجدد خودکار" icon="refresh" description="رفتار برنامه وقتی تونل ناخواسته قطع می‌شود">
+            <Section title="اتصال مجدد خودکار" icon="refresh" description="رفتار برنامه وقتی تانل ناخواسته قطع می‌شود">
               <Toggle
                 label="اتصال مجدد خودکار"
-                hint="در صورت قطعی ناخواسته‌ی تونل، خودکار تلاش برای وصل‌شدن دوباره"
+                hint="در صورت قطعی ناخواسته‌ی تانل، خودکار تلاش برای وصل‌شدن دوباره"
                 checked={settings.autoReconnect}
                 onChange={(v) => onUpdate({ autoReconnect: v })}
               />
@@ -278,6 +278,7 @@ export default function SettingsView({
             <NetworkSettings
               settings={settings}
               connectionState={connectionState}
+              connectionMode={connectionMode}
               systemProxy={systemProxy}
               killSwitchBlocking={killSwitchBlocking}
               onUpdate={onUpdate}

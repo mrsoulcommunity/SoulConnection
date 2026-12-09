@@ -169,7 +169,7 @@ export default function FailoverSettings({ settings, health, failover, onUpdate 
                       <span className="backup-name">{b.name}</span>
                       <span className="backup-meta mono">
                         {num(b.latency, 'ms')}
-                        {b.measured === 'tunnel' ? ' · تونل واقعی' : ' · پینگ شبکه'}
+                        {b.measured === 'tunnel' ? ' · تانل واقعی' : ' · پینگ شبکه'}
                       </span>
                     </div>
                   ))}

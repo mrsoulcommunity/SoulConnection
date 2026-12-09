@@ -147,7 +147,7 @@ const FinderCard = React.memo(function FinderCard({
               ) : '—'}
               tone={m.down ? 'good' : 'na'}
             />
-            <Metric label="برقراری تونل" value={fmtMs(m.boot)} ltr />
+            <Metric label="برقراری تانل" value={fmtMs(m.boot)} ltr />
             <Metric label="آدرس" value={`${profile.address}:${profile.port}`} ltr />
           </div>
 

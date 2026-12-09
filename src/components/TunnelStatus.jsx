@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Icon from './Icon.jsx';
 import { countryNameFa } from '../utils/geo.js';
+import { maskServerAddress } from '../utils/format.js';
 import { qualityForMs } from '../utils/ping.js';
 import * as telemetry from '../telemetryStore.js';
 
@@ -51,17 +52,9 @@ function saveExpanded(v) {
 const PHASE_LABEL = {
   probing: 'در حال شناسایی…',
   refreshing: 'در حال بررسی…',
-  ok: 'تونل فعال',
+  ok: 'تانل فعال',
   error: 'تأیید نشد',
 };
-
-function ago(at, now) {
-  const s = Math.max(0, Math.round((now - at) / 1000));
-  if (s < 5) return 'هم‌اکنون';
-  if (s < 60) return `${s} ثانیه پیش`;
-  const m = Math.round(s / 60);
-  return m < 60 ? `${m} دقیقه پیش` : `${Math.round(m / 60)} ساعت پیش`;
-}
 
 function locationOf(status) {
   const code = status.countryCode ? String(status.countryCode).toUpperCase() : null;
@@ -104,7 +97,6 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
   const { latencyMs } = useSyncExternalStore(telemetry.subscribe, telemetry.getSnapshot);
   const [status, setStatus] = useState({ phase: 'idle' });
   const [busy, setBusy] = useState(false);
-  const [now, setNow] = useState(Date.now());
   // Defaults to compact: the panel should earn its space, not claim it.
   const [expanded, setExpanded] = useState(loadExpanded);
 
@@ -130,14 +122,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
     });
   }, []);
 
-  // Drives the "checked N seconds ago" readout. Only ticks while a tunnel is
-  // up, something has been measured, and the panel is actually showing it.
   const connected = connectionState === 'connected';
-  useEffect(() => {
-    if (!connected || !status.checkedAt || !expanded) return undefined;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [connected, status.checkedAt, expanded]);
 
   const handleRefresh = useCallback(async (e) => {
     e?.stopPropagation();
@@ -180,7 +165,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
   const changed = hasIp && status.baselineIp ? status.baselineIp !== status.ip : null;
   const sp = systemProxy || {};
 
-  const stateLabel = connecting ? 'در حال برقراری تونل…' : PHASE_LABEL[phase] || '—';
+  const stateLabel = connecting ? 'در حال برقراری تانل…' : PHASE_LABEL[phase] || '—';
 
   return (
     // The slot is what collapses; the panel inside it is just the card. The
@@ -197,7 +182,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
       <header className="tunnel-head">
         <span className="tunnel-title">
           <span className={`tunnel-pulse ${working ? 'working' : phase}`} aria-hidden="true" />
-          <span className="tunnel-title-text">وضعیت تونل</span>
+          <span className="tunnel-title-text">وضعیت تانل</span>
         </span>
 
         {expanded ? (
@@ -210,7 +195,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
               </span>
             )}
             {changed === false && (
-              <span className="tunnel-chip verdict warn" title="آدرس خروجی تونل با IP واقعی این دستگاه یکی است — ترافیک احتمالاً از تونل عبور نمی‌کند">
+              <span className="tunnel-chip verdict warn" title="آدرس خروجی تانل با IP واقعی این دستگاه یکی است — ترافیک احتمالاً از تانل عبور نمی‌کند">
                 <Icon name="info" size={11} />
                 IP تغییر نکرده
               </span>
@@ -229,7 +214,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
             ) : (
               <span className="tunnel-skeleton inline" aria-label="در حال دریافت" />
             )}
-            <span className={`tunnel-summary-q tone-${quality.tone}`} title={`تأخیر تونل${typeof latencyMs === 'number' && latencyMs >= 0 ? `: ${latencyMs}ms` : ''}`}>
+            <span className={`tunnel-summary-q tone-${quality.tone}`} title={`تأخیر تانل${typeof latencyMs === 'number' && latencyMs >= 0 ? `: ${latencyMs}ms` : ''}`}>
               <QualityBars bars={quality.bars} tone={quality.tone} />
               <span className="tq-label">{quality.label}</span>
             </span>
@@ -277,7 +262,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
         {phase === 'error' && !hasIp ? (
           <div className="tunnel-error">
             <Icon name="info" size={13} />
-            <span>{status.message || 'آدرس خروجی تونل قابل تشخیص نبود'}</span>
+            <span>{status.message || 'آدرس خروجی تانل قابل تشخیص نبود'}</span>
           </div>
         ) : (
           <div className="tunnel-grid">
@@ -331,7 +316,7 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
             {/* Verified against the Windows registry by the main process, so
                 this agrees with Settings by construction rather than by two
                 places happening to track the same flag. */}
-            <Field label="پروکسی سیستم">
+            <Field label={connectionMode === 'tun' ? 'حالت تانل' : 'پروکسی سیستم'}>
               <span className={`tunnel-ellipsis ${sp.active || connectionMode === 'tun' ? 'tone-good' : sp.pending ? 'tone-mid' : ''}`}>
                 {connectionMode === 'tun'
                   ? 'تانل کامل (TUN)'
@@ -346,27 +331,25 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
             </Field>
 
             <Field label="سرور" className="server">
-              <span className="tunnel-ellipsis" title={activeProfile ? `${activeProfile.address}:${activeProfile.port}` : undefined}>
-                {activeProfile ? (activeProfile.name || activeProfile.address) : '—'}
+              <span className="tunnel-ellipsis" title={activeProfile ? maskServerAddress(activeProfile.address, activeProfile.port) : undefined}>
+                {activeProfile ? (activeProfile.name || maskServerAddress(activeProfile.address)) : '—'}
               </span>
             </Field>
           </div>
         )}
 
-        <footer className="tunnel-foot">
-          <span>
-            {status.checkedAt ? `آخرین بررسی: ${ago(status.checkedAt, now)}` : 'در حال اولین بررسی…'}
-            {status.source && ` · از ${status.source}`}
-          </span>
-          {status.matchesServer && activeProfile && (
-            <span className="tunnel-note" title="این سرور مستقیم از آدرس خودش به اینترنت خارج می‌شود (بدون CDN یا واسط)">
-              خروج مستقیم از خود سرور
-            </span>
-          )}
-          {phase === 'error' && hasIp && (
-            <span className="tunnel-note warn">آخرین بررسی ناموفق بود — مقدار بالا از بررسی قبلی است</span>
-          )}
-        </footer>
+        {((status.matchesServer && activeProfile) || (phase === 'error' && hasIp)) && (
+          <footer className="tunnel-foot">
+            {status.matchesServer && activeProfile && (
+              <span className="tunnel-note" title="این سرور مستقیم از آدرس خودش به اینترنت خارج می‌شود (بدون CDN یا واسط)">
+                خروج مستقیم از خود سرور
+              </span>
+            )}
+            {phase === 'error' && hasIp && (
+              <span className="tunnel-note warn">آخرین بررسی ناموفق بود — مقدار بالا از بررسی قبلی است</span>
+            )}
+          </footer>
+        )}
         </div>
       </div>
         </section>

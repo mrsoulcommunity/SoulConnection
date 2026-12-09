@@ -14,7 +14,7 @@ import Icon from './Icon.jsx';
 const STATUS_TEXT = {
   disconnected: 'متصل نیستی',
   preparing: 'در حال آماده‌سازی اتصال…',
-  connecting: 'در حال برقراری تونل…',
+  connecting: 'در حال برقراری تانل…',
   connected: 'اتصال برقرار است',
   disconnecting: 'در حال قطع اتصال…',
 };

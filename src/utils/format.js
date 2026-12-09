@@ -11,6 +11,26 @@ export function formatSpeed(bytesPerSec) {
   return `${formatBytes(bytesPerSec)}/s`;
 }
 
+/**
+ * Masks a server host while preserving a short leading hint and port
+ * (e.g. `127.0.0.1:443` -> `127.****:443`, `lr.proxy.dev:443` -> `lr.p****:443`).
+ */
+export function maskServerAddress(address, port) {
+  const raw = String(address || '').trim();
+  if (!raw) return port != null && port !== '' ? `****:${port}` : '****';
+  let masked;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) {
+    masked = `${raw.split('.')[0]}.****`;
+  } else if (raw.length > 4) {
+    masked = `${raw.slice(0, 4)}****`;
+  } else if (raw.length > 1) {
+    masked = `${raw.slice(0, 1)}****`;
+  } else {
+    masked = '****';
+  }
+  return port != null && port !== '' ? `${masked}:${port}` : masked;
+}
+
 export function relativeTime(ts) {
   if (!ts) return 'هرگز';
   const diff = Date.now() - ts;

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import Icon from './Icon.jsx';
-import { formatBytes, formatSpeed } from '../utils/format.js';
+import { formatBytes, formatSpeed, maskServerAddress } from '../utils/format.js';
 import { toneForMs } from '../utils/ping.js';
 import * as telemetry from '../telemetryStore.js';
 
@@ -82,9 +82,9 @@ function StatusBar({
 
       <div className="rail-seg grow">
         <span className="rail-label">سرور</span>
-        <span className="rail-value" title={activeProfile ? `${activeProfile.address}:${activeProfile.port}` : undefined}>
+        <span className="rail-value" title={activeProfile ? maskServerAddress(activeProfile.address, activeProfile.port) : undefined}>
           <span className={`rail-name ${activeProfile ? '' : 'is-empty'}`}>
-            {activeProfile ? (activeProfile.name || activeProfile.address) : '—'}
+            {activeProfile ? (activeProfile.name || maskServerAddress(activeProfile.address)) : '—'}
           </span>
         </span>
       </div>

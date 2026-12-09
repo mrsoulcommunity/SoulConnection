@@ -141,14 +141,17 @@ export default function useConnection(main, showToast) {
   }, [busy, connectionState, soulMode, set, showToast]);
 
   const handleSetMode = useCallback(async (mode) => {
-    if (mode === main.connectionMode || connectionState !== 'disconnected') return;
+    if (busy || mode === main.connectionMode || connectionState !== 'disconnected') return;
+    const prev = main.connectionMode;
+    set.setConnectionMode(mode);
     try {
-      await window.soul.setMode(mode);
-      set.setConnectionMode(mode);
+      const actual = await window.soul.setMode(mode);
+      if (actual && actual !== mode) set.setConnectionMode(actual);
     } catch (err) {
+      set.setConnectionMode(prev);
       showToast(err.message || 'خطا در تغییر حالت', 'error');
     }
-  }, [main.connectionMode, connectionState, set, showToast]);
+  }, [busy, main.connectionMode, connectionState, set, showToast]);
 
   // Rebuild the tunnel on the same profile -- how a pending routing change
   // actually reaches xray.

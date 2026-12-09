@@ -128,6 +128,17 @@ bdi.mono {
   unicode-bidi: isolate;
 }
 
+/* Hide bright native spin buttons on dark-themed numeric inputs. */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
 ::-webkit-scrollbar-thumb:hover { background: #2a3144; }
@@ -502,7 +513,7 @@ button:disabled { cursor: default; }
 .server-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
 }
 
 .group-head {
@@ -882,11 +893,11 @@ button:disabled { cursor: default; }
    - drag right -> ping reveal on the left edge */
 .server-card {
   position: relative;
-  border-radius: var(--radius-md);
+  border-radius: 12px;
   overflow: hidden;
   touch-action: pan-y;
   content-visibility: auto;
-  contain-intrinsic-size: auto 50px;
+  contain-intrinsic-size: auto 64px;
 }
 
 .server-card-swipe-bg {
@@ -944,24 +955,26 @@ button:disabled { cursor: default; }
 .server-card-face {
   position: relative;
   z-index: 1;
-  border: 1px solid transparent;
+  direction: ltr;
+  border: 1px solid var(--border);
   border-radius: inherit;
-  padding: 8px 9px;
+  padding: 0;
   display: flex;
-  align-items: center;
-  gap: 7px;
-  background: var(--bg-sidebar);
+  align-items: stretch;
+  gap: 0;
+  background: var(--card);
+  overflow: hidden;
   transition: transform 240ms var(--ease-out), background var(--dur-ui), border-color var(--dur-ui);
 }
 
 .server-card:hover .server-card-face {
   background: var(--card-hover);
-  border-color: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-strong);
 }
 
 .server-card.active .server-card-face {
   background: #112122;
-  border-color: rgba(45, 212, 191, 0.28);
+  border-color: rgba(45, 212, 191, 0.36);
 }
 
 .server-card.active .name { color: var(--signal); }
@@ -983,62 +996,98 @@ button:disabled { cursor: default; }
   transition: transform 170ms var(--ease-in);
 }
 
-/* Sits inside `.addr` rather than ahead of the name -- see ServerList.jsx.
-   Bumped off 8.5px, which was the smallest text in the app and unreadable
-   even as a tag. */
-.server-card .proto-tag {
-  font-family: 'Consolas', monospace;
-  font-size: var(--fs-1);
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  background: rgba(255, 255, 255, 0.055);
-  padding: 1px 4px;
-  border-radius: 4px;
+/* Vertical protocol strip along the card's left edge */
+.proto-rail {
+  width: 26px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.045);
+  border-right: 1px solid var(--hairline);
+  color: var(--text-dim);
+  font-family: 'Consolas', 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  transition: background var(--dur-ui), color var(--dur-ui), border-color var(--dur-ui);
 }
-.server-card.active .proto-tag { color: var(--signal); background: var(--signal-tint); }
+.proto-rail span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  line-height: 1;
+  white-space: nowrap;
+}
+.server-card.active .proto-rail {
+  background: var(--signal-tint);
+  color: var(--signal);
+  border-right-color: var(--signal-border);
+}
 
-.server-card .info {
+.card-main {
+  position: relative;
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.card-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
   cursor: pointer;
-  /* A <button> now (it was a div that only a mouse could reach), so it has to
-     be told to look like the row it always looked like: buttons come with
-     centred text, their own font and a content-box width. */
-  display: block;
-  text-align: start;
-  font: inherit;
-  color: inherit;
-  padding: 0;
   background: none;
   border: none;
+  padding: 0;
 }
-.server-card .info:focus-visible {
+.card-hit:focus-visible {
   outline: 2px solid var(--signal-dim);
-  outline-offset: 2px;
-  border-radius: 6px;
+  outline-offset: -2px;
+}
+
+.card-content {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
 }
 
 .server-card .name {
   display: block;
   font-size: var(--fs-4);
   font-weight: 600;
-  text-align: start;
-  unicode-bidi: plaintext;  /* see .group-name -- clip the end, not the start */
+  color: var(--text);
+  text-align: left;
+  unicode-bidi: plaintext;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.server-card .addr {
+.card-sub {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.server-card .addr {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--fs-2);
   color: var(--text-faint);
-  margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -1050,10 +1099,41 @@ button:disabled { cursor: default; }
 
 .usage-tag { color: var(--text-faint); flex-shrink: 0; }
 
-/* The usage figure is the first thing to go when a row is narrow: it is also in
-   Settings, and the address is what tells two servers apart. */
-@container (max-width: 270px) {
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border-left: 1px solid var(--hairline);
+  flex-shrink: 0;
+}
+
+.card-act-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-dim);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  transition: background var(--dur-ui), color var(--dur-ui), border-color var(--dur-ui), transform var(--dur-tap) var(--ease-spring);
+}
+.card-act-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+.card-act-btn:active {
+  transform: scale(0.92);
+}
+
+/* Narrow sidebar: trim secondary usage figure and tighten circular buttons. */
+@container (max-width: 285px) {
   .server-card .usage-tag { display: none; }
+  .card-actions { gap: 4px; padding: 0 7px; }
+  .card-act-btn { width: 25px; height: 25px; }
 }
 
 /* ---- Windowed groups ----
@@ -1065,7 +1145,7 @@ button:disabled { cursor: default; }
 .vc-host {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
 }
 /* Stands in for the rows that are not mounted. Nothing to see: it only has to
@@ -1073,28 +1153,29 @@ button:disabled { cursor: default; }
 .vc-spacer { flex: 0 0 auto; }
 
 /* ---- Ping pill ----
-   One fixed-width slot per row so a list of servers reads as a column of
-   numbers rather than a ragged edge that reflows every time a measurement
-   lands. Tabular figures for the same reason. */
+   Sits in the bottom-right slot of the card body (opposite the host:port)
+   with tabular figures and latency-tiered colours matching ServerFinder. */
 .server-card .ping {
+  pointer-events: auto;
   position: relative;
+  z-index: 1;
   flex-shrink: 0;
-  min-width: 52px;
-  height: 24px;
-  padding: 0 6px;
+  min-width: 44px;
+  height: 20px;
+  padding: 0 7px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   border-radius: 6px;
   border: 1px solid transparent;
-  font-size: var(--fs-2);
+  font-size: var(--fs-1);
   font-weight: 700;
   line-height: 1;
   transition: background var(--dur-ui), border-color var(--dur-ui), color var(--dur-ui), filter var(--dur-ui), opacity var(--dur-ui);
 }
 .server-card .ping:hover { filter: brightness(1.08); }
-.server-card .ping.na:hover { filter: none; border-color: var(--border-strong); color: var(--text-dim); }
+.server-card .ping.na:hover { filter: none; border-color: var(--border-strong); color: var(--text); }
 
 .ping-num {
   font-family: 'Segoe UI', 'Vazirmatn', system-ui, sans-serif;
@@ -1111,10 +1192,16 @@ button:disabled { cursor: default; }
   to { opacity: 1; transform: translateY(0); }
 }
 
-.server-card .ping.ok {
+.server-card .ping.ok.tone-great,
+.server-card .ping.ok.tone-good {
   background: var(--signal);
   color: #051613;
 }
+.server-card .ping.ok.tone-mid {
+  background: var(--warn);
+  color: #1b1203;
+}
+.server-card .ping.ok.tone-bad,
 .server-card .ping.fail {
   background: var(--danger);
   color: #1f0609;
@@ -1122,8 +1209,9 @@ button:disabled { cursor: default; }
 .server-card .ping.na,
 .server-card .ping.busy,
 .server-card .ping.measuring.na {
-  color: var(--text-faint);
-  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-dim);
+  background: rgba(124, 152, 160, 0.2);
+  border-color: rgba(255, 255, 255, 0.06);
 }
 
 .server-card .ping.measuring {
@@ -1807,6 +1895,11 @@ button:disabled { cursor: default; }
   padding: 14px 22px;
   gap: 0;
   overflow: hidden;
+  transition: min-height var(--dur-move) var(--ease-out), padding var(--dur-move) var(--ease-out);
+}
+.stage.connected {
+  min-height: 214px;
+  padding: 10px 22px 8px;
 }
 
 .stage-glow {
@@ -1829,6 +1922,11 @@ button:disabled { cursor: default; }
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  transition: width var(--dur-move) var(--ease-out), height var(--dur-move) var(--ease-out);
+}
+.stage.connected .ring-wrap {
+  width: 162px;
+  height: 162px;
 }
 
 .ring-svg {
@@ -1896,7 +1994,12 @@ button:disabled { cursor: default; }
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 0 0 1px var(--border),
     0 14px 32px -14px rgba(0, 0, 0, 0.8);
-  transition: color var(--dur-move) var(--ease-out), background var(--dur-ui), box-shadow var(--dur-move) var(--ease-out), transform var(--dur-tap) var(--ease-spring);
+  transition: width var(--dur-move) var(--ease-out), height var(--dur-move) var(--ease-out), color var(--dur-move) var(--ease-out), background var(--dur-ui), box-shadow var(--dur-move) var(--ease-out), transform var(--dur-tap) var(--ease-spring);
+}
+.stage.connected .connect-btn {
+  width: 112px;
+  height: 112px;
+  gap: 6px;
 }
 .connect-btn:hover:not(:disabled) {
   color: var(--text);
@@ -1941,6 +2044,7 @@ button:disabled { cursor: default; }
   font-weight: 600;
   color: var(--text);
 }
+.stage.connected .stage-status { margin-top: 10px; }
 
 /* Keyed on the phase in ConnectHero, so each new caption is a new element and
    replays this. A text swap is the one kind of change CSS cannot transition on
@@ -1968,6 +2072,7 @@ button:disabled { cursor: default; }
   transition: background var(--dur-move) var(--ease-out), opacity var(--dur-ui) var(--ease-out);
 }
 .status-dot.connected { background: var(--signal); box-shadow: 0 0 8px var(--signal); }
+.status-dot.na { background: var(--text-faint); opacity: 0.55; }
 .status-dot.blocking { background: var(--danger); box-shadow: 0 0 8px var(--danger); animation: killswitch-pulse 1.4s ease-in-out infinite; }
 
 @keyframes killswitch-pulse {
@@ -2043,6 +2148,7 @@ button:disabled { cursor: default; }
   border-radius: 10px;
   padding: 3px;
 }
+.stage.connected .mode-switch { margin-top: 12px; }
 
 .mode-thumb {
   position: absolute;
@@ -2078,6 +2184,8 @@ button:disabled { cursor: default; }
   min-height: 15px;
   opacity: 0.85;
 }
+.mode-hint:empty { display: none; }
+.stage.connected .mode-hint { margin-top: 6px; }
 
 /* ================= Tunnel status ================= */
 .tunnel-slot {
@@ -2108,7 +2216,7 @@ button:disabled { cursor: default; }
 
 .tunnel-panel {
   margin: 0 20px 10px;
-  padding: 11px 14px 10px;
+  padding: 11px 14px 12px;
   border-radius: var(--radius-md);
   background: var(--card);
   border: 1px solid var(--border);
@@ -2366,7 +2474,11 @@ button:disabled { cursor: default; }
   color: var(--text);
   text-align: start;
 }
-.tunnel-field-value.mono { font-size: var(--fs-6); letter-spacing: 0.2px; }
+.tunnel-field-value.mono {
+  direction: rtl;
+  font-size: var(--fs-6);
+  letter-spacing: 0.2px;
+}
 
 .tunnel-ip {
   font-family: 'Consolas', 'JetBrains Mono', 'Courier New', monospace;
@@ -2591,7 +2703,7 @@ button:disabled { cursor: default; }
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 10;
+  z-index: 30;
   will-change: opacity;
 }
 
@@ -2764,9 +2876,46 @@ button:disabled { cursor: default; }
   word-break: break-all;
 }
 
-.detail-grid.compact {
-  grid-template-columns: repeat(2, 1fr);
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
+
+.detail-grid.compact {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.detail-grid .metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+}
+
+.detail-grid .metric-label {
+  font-size: var(--fs-2);
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.detail-grid .metric-value {
+  font-size: var(--fs-4);
+  font-weight: 600;
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-grid .metric-value.tone-bad { color: var(--danger); }
+.detail-grid .metric-value.tone-good { color: var(--signal); }
+.detail-grid .metric-value.tone-mid { color: var(--warn); }
 
 .modal-head {
   display: flex;
@@ -3536,7 +3685,7 @@ textarea::-webkit-resizer { background: transparent; }
 .finder-overlay {
   position: fixed;
   inset: 0;
-  z-index: 11;
+  z-index: 20;
   display: flex;
   align-items: stretch;
   justify-content: center;
@@ -4541,7 +4690,7 @@ kbd {
 [data-tip]:hover::after { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* ---- context menu ---- */
-.ctx-backdrop { position: fixed; inset: 0; z-index: 25; }
+.ctx-backdrop { position: fixed; inset: 0; z-index: 35; }
 
 .ctx-menu {
   position: fixed;
@@ -5249,7 +5398,7 @@ kbd {
   align-items: flex-start;
   justify-content: center;
   padding: clamp(24px, 9vh, 96px) 16px 24px;
-  z-index: 40;
+  z-index: 45;
 }
 
 .cp {

@@ -646,17 +646,22 @@ shieldManager.on('progress', (p) => sendToWindow('shield-progress', p));
 app.whenReady().then(async () => {
   app.setAppUserModelId('com.kasra.soulconnection');
 
-  // If we're persisted in tunnel mode from a previous session but this launch
-  // isn't elevated, re-launch elevated before ever showing a window -- avoids
-  // a flash of a window that can't actually connect in tunnel mode.
+  // Always launch elevated so switching between Proxy and TUN never has to
+  // tear down and relaunch the app mid-session. Packaged Windows builds carry
+  // requestedExecutionLevel=requireAdministrator; this covers dev/unpackaged
+  // runs or cases where the executable started unelevated.
   const persistedMode = store.get('connectionMode', 'proxy');
-  if (persistedMode === 'tun' && !(await isElevated())) {
+  if (!(await isElevated())) {
     const relaunched = await relaunchElevated(app);
     if (relaunched) return; // this instance is exiting; the elevated one takes over
     // UAC prompt was declined or failed -- fall back to proxy mode instead of
     // exiting with no window ever shown.
-    store.set('connectionMode', 'proxy');
-    notify('دسترسی مدیر رد شد', 'حالت تانل نیاز به دسترسی مدیر دارد. برنامه در حالت پروکسی سیستم باز شد.');
+    if (persistedMode === 'tun') {
+      store.set('connectionMode', 'proxy');
+      notify('دسترسی مدیر رد شد', 'حالت تانل نیاز به دسترسی مدیر دارد. برنامه در حالت پروکسی سیستم باز شد.');
+    } else {
+      notify('اجرا بدون دسترسی مدیر', 'برنامه بدون دسترسی مدیر باز شد؛ حالت تانل و Kill Switch در این حالت غیرفعال هستند.');
+    }
   }
 
   createWindow();

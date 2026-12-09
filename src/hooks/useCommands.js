@@ -46,7 +46,7 @@ export default function useCommands({
       group: G_CONNECT,
       icon: 'power',
       title: connected || connectionState === 'connecting' ? 'قطع اتصال' : 'اتصال',
-      hint: connected ? 'تونل فعال را ببند' : 'به سرور انتخاب‌شده وصل شو',
+      hint: connected ? 'تانل فعال را ببند' : 'به سرور انتخاب‌شده وصل شو',
       keywords: 'connect disconnect vasl ghat وصل شدن قطع کردن',
       run: connection.handleToggleConnect,
     });
@@ -55,7 +55,7 @@ export default function useCommands({
       group: G_CONNECT,
       icon: 'refresh',
       title: 'اتصال مجدد',
-      hint: 'تونل را با تنظیمات فعلی دوباره بساز',
+      hint: 'تانل را با تنظیمات فعلی دوباره بساز',
       keywords: 'reconnect restart tunnel راه‌اندازی دوباره',
       run: connection.handleReconnect,
     });
@@ -84,7 +84,7 @@ export default function useCommands({
       group: G_CONNECT,
       icon: 'globe',
       title: 'حالت پروکسی محلی',
-      hint: 'فقط برنامه‌هایی که پروکسی را تنظیم کرده‌اند از تونل رد می‌شوند',
+      hint: 'فقط برنامه‌هایی که پروکسی را تنظیم کرده‌اند از تانل رد می‌شوند',
       keywords: 'proxy mode socks http حالت',
       run: () => connection.handleSetMode('proxy'),
     });
@@ -92,8 +92,8 @@ export default function useCommands({
       id: 'connection.mode.tun',
       group: G_CONNECT,
       icon: 'shield',
-      title: 'حالت تونل سیستمی (TUN)',
-      hint: 'تمام ترافیک ویندوز از تونل عبور می‌کند — نیاز به دسترسی مدیر',
+      title: 'حالت تانل سیستمی (TUN)',
+      hint: 'تمام ترافیک ویندوز از تانل عبور می‌کند — نیاز به دسترسی مدیر',
       keywords: 'tun tunnel system وی پی ان کامل',
       run: () => connection.handleSetMode('tun'),
     });
@@ -151,9 +151,9 @@ export default function useCommands({
     // ---- مسیریابی ----
     const G_ROUTING = 'مسیریابی';
     const ROUTING_MODES = [
-      ['proxy', 'همه از تونل', 'هیچ استثنایی جز شبکه‌ی محلی'],
+      ['proxy', 'همه از تانل', 'هیچ استثنایی جز شبکه‌ی محلی'],
       ['smart', 'مسیریابی هوشمند', 'قوانین برنامه‌ها و دامنه‌ها تصمیم می‌گیرند'],
-      ['direct', 'همه مستقیم', 'تونل بالا می‌ماند ولی ترافیک از آن رد نمی‌شود'],
+      ['direct', 'همه مستقیم', 'تانل بالا می‌ماند ولی ترافیک از آن رد نمی‌شود'],
     ];
     for (const [mode, title, hint] of ROUTING_MODES) {
       add(routingMode !== mode && {
@@ -176,7 +176,7 @@ export default function useCommands({
       title: systemProxy.desired ? 'خاموش‌کردن پروکسی سیستم' : 'روشن‌کردن پروکسی سیستم',
       hint: systemProxy.desired
         ? 'ویندوز به تنظیمات قبلی خودش برمی‌گردد'
-        : 'مرورگر و برنامه‌های ویندوز از تونل رد می‌شوند',
+        : 'مرورگر و برنامه‌های ویندوز از تانل رد می‌شوند',
       keywords: 'system proxy windows internet options پروکسی ویندوز',
       run: () => systemProxyActions.handleSystemProxySetDesired(!systemProxy.desired),
     });
@@ -187,8 +187,8 @@ export default function useCommands({
         icon: 'shield',
         title: settings.killSwitchEnabled ? 'غیرفعال‌کردن Kill Switch' : 'فعال‌کردن Kill Switch',
         hint: settings.killSwitchEnabled
-          ? 'قطع تونل دیگر اینترنت را مسدود نمی‌کند'
-          : 'اگر تونل بیفتد، تمام ترافیک مسدود می‌شود',
+          ? 'قطع تانل دیگر اینترنت را مسدود نمی‌کند'
+          : 'اگر تانل بیفتد، تمام ترافیک مسدود می‌شود',
         keywords: 'kill switch firewall block قطع اضطراری فایروال',
         danger: !settings.killSwitchEnabled,
         run: () => settingsActions.handleUpdateSettings({ killSwitchEnabled: !settings.killSwitchEnabled }),

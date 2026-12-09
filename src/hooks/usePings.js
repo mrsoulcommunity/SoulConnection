@@ -96,7 +96,7 @@ export default function usePings() {
               method: 'tunnel',
               at: Date.now(),
             }
-          : { status: 'fail', message: 'تونل پاسخی نداد', at: Date.now() };
+          : { status: 'fail', message: 'تانل پاسخی نداد', at: Date.now() };
         if (isLatest()) writePing(id, entry);
         return pingMs(entry) ?? -1;
       }

@@ -15,6 +15,7 @@ import UsageInsights from './components/UsageInsights.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import UpdateCard from './components/UpdateCard.jsx';
 import Icon from './components/Icon.jsx';
+import { maskServerAddress } from './utils/format.js';
 import { pingMs } from './utils/ping.js';
 import useToast from './hooks/useToast.js';
 import useMainState from './hooks/useMainState.js';
@@ -129,8 +130,8 @@ export default function App() {
   const heroTarget = useMemo(() => {
     if (activeProfile) {
       return {
-        name: activeProfile.name || activeProfile.address,
-        detail: `${activeProfile.address}:${activeProfile.port}`,
+        name: activeProfile.name || maskServerAddress(activeProfile.address),
+        detail: maskServerAddress(activeProfile.address, activeProfile.port),
         mono: true,
       };
     }
@@ -341,6 +342,7 @@ export default function App() {
                 <SettingsView
                   settings={settings}
                   connectionState={connectionState}
+                  connectionMode={connectionMode}
                   profiles={profiles}
                   appInfo={appInfo}
                   systemProxy={systemProxy}

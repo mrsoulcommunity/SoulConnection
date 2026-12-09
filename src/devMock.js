@@ -1093,7 +1093,7 @@ export function installDevMock() {
         await new Promise((r) => setTimeout(r, rnd(250, phase === 'boot' ? 900 : 500)));
         checkCancel(token);
       }
-      if (n.dead) throw new Error('تونل برقرار شد ولی هیچ ترافیکی از آن عبور نکرد');
+      if (n.dead) throw new Error('تانل برقرار شد ولی هیچ ترافیکی از آن عبور نکرد');
       const samples = [];
       for (let i = 0; i < 5; i++) {
         await new Promise((r) => setTimeout(r, rnd(120, 300)));
@@ -1115,7 +1115,7 @@ export function installDevMock() {
       emitTest({ token, type: 'phase', phase: 'boot' });
       await new Promise((r) => setTimeout(r, rnd(400, 1000)));
       checkCancel(token);
-      if (n.dead) throw new Error('تونل برقرار شد ولی ترافیک از آن عبور نکرد');
+      if (n.dead) throw new Error('تانل برقرار شد ولی ترافیک از آن عبور نکرد');
       emitTest({ token, type: 'phase', phase: 'warmup' });
       await new Promise((r) => setTimeout(r, 500));
 

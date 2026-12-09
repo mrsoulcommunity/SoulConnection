@@ -67,9 +67,10 @@ function ProxyLogFeed({ logs }) {
 // Windows registry in the main process -- intent and reality are shown
 // separately on purpose, because the whole class of bug this replaces was the
 // UI reporting one while the machine was in the other.
-function SystemProxyRow({ status, busy, onSetDesired, onSync }) {
+function SystemProxyRow({ status, connectionMode, busy, onSetDesired, onSync }) {
   const s = status || {};
-  const tone = s.active ? 'connected' : s.pending || s.lastError ? 'connecting' : '';
+  const tunIdle = connectionMode === 'tun' && !s.active && !s.foreign && !s.lastError && !s.pending;
+  const tone = s.active ? 'connected' : s.pending || s.lastError ? 'connecting' : tunIdle ? 'na' : '';
 
   let hint;
   if (s.lastError) {
@@ -82,8 +83,10 @@ function SystemProxyRow({ status, busy, onSetDesired, onSync }) {
     hint = 'در انتظار اتصال — به‌محض وصل‌شدن به سرور، خودکار اعمال می‌شود';
   } else if (s.pending) {
     hint = 'در حال اعمال…';
+  } else if (connectionMode === 'tun') {
+    hint = 'غیرفعال — در حالت تانل کامل، ترافیک مستقیماً از تانل عبور می‌کند';
   } else {
-    hint = 'غیرفعال — ترافیک ویندوز از تونل عبور نمی‌کند';
+    hint = 'غیرفعال — ترافیک ویندوز از تانل عبور نمی‌کند';
   }
 
   return (
@@ -124,7 +127,7 @@ function SystemProxyRow({ status, busy, onSetDesired, onSync }) {
 }
 
 export default function NetworkSettings({
-  settings, connectionState, systemProxy, killSwitchBlocking,
+  settings, connectionState, connectionMode, systemProxy, killSwitchBlocking,
   onUpdate, onUpdateChecked, onSystemProxySetDesired, onSystemProxySync, onOpenProxyFolder, onResetNetworkDefaults,
 }) {
   const [proto, setProto] = useState('socks');
@@ -210,8 +213,8 @@ export default function NetworkSettings({
         <Toggle
           label="فعال‌سازی Kill Switch"
           hint={killSwitchBlocking
-            ? 'فعال — در حال حاضر تمام ترافیک اینترنت مسدود است چون تونل وصل نیست'
-            : 'با قطع‌شدن ناگهانی اتصال، تغییر کانفیگ یا هر نوع افت اتصال، تمام ترافیک اینترنت سیستم مسدود می‌شود تا هیچ داده‌ای بیرون از تونل ارسال نشود؛ فعال‌سازی نیاز به دسترسی مدیر (UAC) دارد.'}
+            ? 'فعال — در حال حاضر تمام ترافیک اینترنت مسدود است چون تانل وصل نیست'
+            : 'با قطع‌شدن ناگهانی اتصال، تغییر کانفیگ یا هر نوع افت اتصال، تمام ترافیک اینترنت سیستم مسدود می‌شود تا هیچ داده‌ای بیرون از تانل ارسال نشود؛ فعال‌سازی نیاز به دسترسی مدیر (UAC) دارد.'}
           checked={!!settings.killSwitchEnabled}
           onChange={(v) => onUpdate({ killSwitchEnabled: v })}
         />
@@ -240,6 +243,7 @@ export default function NetworkSettings({
         </div>
         <SystemProxyRow
           status={systemProxy}
+          connectionMode={connectionMode}
           busy={busy}
           onSetDesired={handleSetDesired}
           onSync={handleSync}
@@ -308,7 +312,7 @@ export default function NetworkSettings({
           value={settings.tunDns}
           disabled={portsLocked}
           placeholder="1.1.1.1, 8.8.8.8"
-          hint="فقط در «تانل کامل» اثر دارد. با ویرگول یا فاصله جدا کن؛ خالی یعنی پیش‌فرض برنامه. پرس‌وجوها از داخل تونل و روی DoH فرستاده می‌شوند، نه UDP."
+          hint="فقط در «تانل کامل» اثر دارد. با ویرگول یا فاصله جدا کن؛ خالی یعنی پیش‌فرض برنامه. پرس‌وجوها از داخل تانل و روی DoH فرستاده می‌شوند، نه UDP."
           validate={dnsValidate}
           onCommit={(v) => onUpdateChecked({ tunDns: v })}
         />

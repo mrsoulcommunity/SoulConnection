@@ -20,13 +20,13 @@ const MODES = [
   {
     key: 'proxy',
     title: 'همه از پروکسی',
-    hint: 'تمام ترافیک از تونل عبور می‌کند',
+    hint: 'تمام ترافیک از تانل عبور می‌کند',
     icon: 'shield',
   },
   {
     key: 'direct',
     title: 'همه مستقیم',
-    hint: 'تمام ترافیک بدون تونل ارسال می‌شود',
+    hint: 'تمام ترافیک بدون تانل ارسال می‌شود',
     icon: 'globe',
   },
   {
@@ -494,7 +494,7 @@ export default function RoutingRules({
           <Section title="شبکه محلی" icon="wifi" description="اتصال‌های داخلی سیستم و شبکه">
             <Toggle
               label="شبکه محلی همیشه مستقیم"
-              hint={<>آدرس‌های <bdi dir="ltr">localhost</bdi>، <bdi dir="ltr">127.0.0.1</bdi>، شبکه‌های خصوصی و آدرس‌های LAN هرگز از تونل عبور نمی‌کنند</>}
+              hint={<>آدرس‌های <bdi dir="ltr">localhost</bdi>، <bdi dir="ltr">127.0.0.1</bdi>، شبکه‌های خصوصی و آدرس‌های LAN هرگز از تانل عبور نمی‌کنند</>}
               checked={routing?.lanDirect !== false}
               onChange={onSetLanDirect}
             />

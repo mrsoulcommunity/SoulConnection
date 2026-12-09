@@ -7,8 +7,8 @@ import QrModal from './QrModal.jsx';
 import SubTestModal from './SubTestModal.jsx';
 import { useModalOpenFlag } from '../hooks/useDialogChrome.js';
 import * as engine from '../finder/testEngine.js';
-import { formatBytes, relativeTime, subUsageInfo } from '../utils/format.js';
-import { isMeasuring, pingMs, pingTitle, toneForMs } from '../utils/ping.js';
+import { formatBytes, maskServerAddress, relativeTime, subUsageInfo } from '../utils/format.js';
+import { isMeasuring, pingMs, pingTitle, pingTone, toneForMs } from '../utils/ping.js';
 import { menuAnchor } from '../utils/menuAnchor.js';
 import { normalizeSearch } from '../utils/searchText.mjs';
 import VirtualCards, { VIRTUALIZE_ABOVE } from './VirtualCards.jsx';
@@ -49,11 +49,13 @@ function PingPill({ entry, onClick }) {
   const ms = pingMs(entry);
   const failed = !!entry && entry.status === 'fail';
   const stateClass = ms != null ? 'ok' : failed ? 'fail' : 'na';
+  const tone = pingTone(entry);
 
   return (
     <button
+      type="button"
       aria-label={pingTitle(entry)}
-      className={`ping ${stateClass} ${measuring ? 'measuring' : ''}`}
+      className={`ping ${stateClass} tone-${tone} ${measuring ? 'measuring' : ''}`}
       onClick={onClick}
       title={pingTitle(entry)}
       aria-busy={measuring || undefined}
@@ -110,7 +112,7 @@ const SORT_OPTIONS = [
 // the hundreds. Relies on `onSelect`/`onSwipeDelete`/`onPing`/`onContextMenu`
 // being referentially stable (useCallback'd) across unrelated re-renders.
 const ServerCard = React.memo(function ServerCard({
-  profile, active, ping, onSelect, onRequestDelete, onSwipeDelete, onPing, onContextMenu,
+  profile, active, ping, onSelect, onRequestDelete, onSwipeDelete, onPing, onEdit, onShare, onContextMenu,
 }) {
   const cardRef = useRef(null);
   const dragRef = useRef(null);
@@ -126,7 +128,7 @@ const ServerCard = React.memo(function ServerCard({
 
   const handlePointerDown = useCallback((e) => {
     if (e.button !== 0 || removing) return;
-    if (e.target.closest('.ping')) return;
+    if (e.target.closest('.ping, .card-actions')) return;
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -246,40 +248,56 @@ const ServerCard = React.memo(function ServerCard({
         className="server-card-face"
         style={showReveal ? { transform: `translateX(${swipe.offset}px)` } : undefined}
       >
-        {/* Selecting a server is the primary action of this whole screen, and it
-            used to live on a <div onClick>: no tab stop, no Enter, no role. The
-            app is otherwise keyboard-driven (Ctrl+K, Ctrl+V, Escape everywhere),
-            so the one thing a keyboard could not do was choose what to connect
-            to. It is a button now, and says which one is chosen. */}
-        <button
-          type="button"
-          className="info"
-          onClick={handleSelectClick}
-          onKeyDown={handleInfoKeyDown}
-          aria-pressed={active}
-        >
-          <span className="name">
-            {profile.favorite && <Icon name="star" size={10} className="fav-mark" />}
-            {profile.name || profile.address}
-          </span>
-          {/* The protocol tag used to sit in the row's flex flow ahead of the
-              name, where it plus the ping pill plus the delete button left the
-              name about 58px in a 296px sidebar -- every server in the list
-              truncated, including the part that identifies it. It is secondary
-              detail, so it moved down to the line that already carries secondary
-              detail, and the name got the width back. */}
-          <span className="addr mono">
-            <span className="proto-tag">{profile.protocol === 'shadowsocks' ? 'ss' : profile.protocol}</span>
-            {/* Its own element because `text-overflow` cannot reach a bare text
-                node inside a flex row: the address was simply sliced off at the
-                edge, with nothing to say there was more. */}
-            <span className="host">{profile.address}:{profile.port}</span>
-            {profile.totalBytes > 0 && (
-              <span className="usage-tag">· {formatBytes(profile.totalBytes, profile.totalBytes >= 1024 ** 3 ? 1 : 0)}</span>
-            )}
-          </span>
-        </button>
-        <PingPill entry={ping} onClick={() => onPing(profile.id)} />
+        <div className="proto-rail" aria-hidden="true">
+          <span>{profile.protocol === 'shadowsocks' ? 'ss' : (profile.protocol || 'cfg')}</span>
+        </div>
+
+        <div className="card-main">
+          <button
+            type="button"
+            className="card-hit"
+            onClick={handleSelectClick}
+            onKeyDown={handleInfoKeyDown}
+            aria-pressed={active}
+            aria-label={profile.name || maskServerAddress(profile.address)}
+          />
+          <div className="card-content">
+            <span className="name">
+              {profile.favorite && <Icon name="star" size={10} className="fav-mark" />}
+              {profile.name || maskServerAddress(profile.address)}
+            </span>
+            <div className="card-sub">
+              <span className="addr mono">
+                <span className="host">{maskServerAddress(profile.address, profile.port)}</span>
+                {profile.totalBytes > 0 && (
+                  <span className="usage-tag">· {formatBytes(profile.totalBytes, profile.totalBytes >= 1024 ** 3 ? 1 : 0)}</span>
+                )}
+              </span>
+              <PingPill entry={ping} onClick={() => onPing(profile.id)} />
+            </div>
+          </div>
+        </div>
+
+        <div className="card-actions">
+          <button
+            type="button"
+            className="card-act-btn"
+            onClick={() => onEdit(profile)}
+            title="ویرایش کانفیگ"
+            aria-label="ویرایش کانفیگ"
+          >
+            <Icon name="edit" size={13} />
+          </button>
+          <button
+            type="button"
+            className="card-act-btn"
+            onClick={() => onShare(profile)}
+            title="اشتراک‌گذاری"
+            aria-label="اشتراک‌گذاری"
+          >
+            <Icon name="share" size={13} />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -390,10 +408,10 @@ function ServerList({
       { icon: 'edit', label: 'تغییر نام', onClick: () => setModal({ type: 'renameProfile', profile }) },
       { icon: 'copy', label: 'کپی', onClick: () => copyText(profile.link, 'لینک کپی شد') },
       { icon: 'arrowUp', label: 'اشتراک‌گذاری / خروجی گرفتن', onClick: () => copyText(profile.link, 'لینک برای اشتراک‌گذاری کپی شد') },
-      { icon: 'qrcode', label: 'اشتراک‌گذاری با QR', onClick: () => setModal({ type: 'qr', value: profile.link, title: profile.name || profile.address, subtitle: `${profile.address}:${profile.port}` }) },
+      { icon: 'qrcode', label: 'اشتراک‌گذاری با QR', onClick: () => setModal({ type: 'qr', value: profile.link, title: profile.name || maskServerAddress(profile.address), subtitle: maskServerAddress(profile.address, profile.port) }) },
       { icon: 'trash', label: 'حذف', danger: true, sepBefore: true, onClick: () => requestDeleteProfile(profile) },
     ];
-    setCtxMenu({ ...menuAnchor(e), title: profile.name || profile.address, items });
+    setCtxMenu({ ...menuAnchor(e), title: profile.name || maskServerAddress(profile.address), items });
   }, [activeProfileId, connectionState, onDisconnect, onConnectTo, onPing, onToggleFavorite, requestDeleteProfile, copyText]);
 
   const sweeping = !!pingSweep && pingSweep.running;
@@ -483,6 +501,19 @@ function ServerList({
     }
   }, [onDelete, onToast]);
 
+  const handleRequestEdit = useCallback((profile) => {
+    setModal({ type: 'editProfile', profile });
+  }, []);
+
+  const handleRequestShare = useCallback((profile) => {
+    setModal({
+      type: 'qr',
+      value: profile.link,
+      title: profile.name || maskServerAddress(profile.address),
+      subtitle: maskServerAddress(profile.address, profile.port),
+    });
+  }, []);
+
   // One renderer for both the plain and the windowed path, so a change to a
   // card can never apply to only one of them. Stable across ping ticks (every
   // handler it closes over is already useCallback'd) so ServerCard's memo
@@ -497,9 +528,11 @@ function ServerList({
       onRequestDelete={requestDeleteProfile}
       onSwipeDelete={handleSwipeDelete}
       onPing={onPing}
+      onEdit={handleRequestEdit}
+      onShare={handleRequestShare}
       onContextMenu={openProfileMenu}
     />
-  ), [activeProfileId, pings, onSelect, requestDeleteProfile, handleSwipeDelete, onPing, openProfileMenu]);
+  ), [activeProfileId, pings, onSelect, requestDeleteProfile, handleSwipeDelete, onPing, handleRequestEdit, handleRequestShare, openProfileMenu]);
 
   // Measures exactly what is on screen: with a search or a filter active,
   // sweeping the servers the user cannot see is work they did not ask for.
@@ -707,23 +740,21 @@ function ServerList({
 
                 {usageInfo ? (
                   <div className="sub-usage-block">
-                    <div className="sub-usage-bar">
-                      <div
-                        className={`sub-usage-fill ${critical ? 'critical' : ''}`}
-                        style={{
-                          transform: `scaleX(${
-                            usageInfo.total > 0
-                              ? Math.max(usageInfo.pct, 3) / 100
-                              : 0.04
-                          })`,
-                        }}
-                      />
-                    </div>
+                    {usageInfo.total > 0 && (
+                      <div className="sub-usage-bar">
+                        <div
+                          className={`sub-usage-fill ${critical ? 'critical' : ''}`}
+                          style={{
+                            transform: `scaleX(${Math.max(usageInfo.pct, 3) / 100})`,
+                          }}
+                        />
+                      </div>
+                    )}
                     <div className="sub-usage-meta">
                       <span className="sub-usage-amount">
                         {usageInfo.total > 0
                           ? <bdi className="mono" dir="ltr">{`${formatBytes(usageInfo.used, 1)} / ${formatBytes(usageInfo.total, 1)}`}</bdi>
-                          : <><bdi className="mono" dir="ltr">{formatBytes(usageInfo.used, 1)}</bdi> مصرف</>}
+                          : <>مصرف: <bdi className="mono" dir="ltr">{formatBytes(usageInfo.used, 1)}</bdi></>}
                       </span>
                       <span className={`sub-usage-exp ${usageInfo.expired ? 'critical' : ''}`}>
                         {usageInfo.daysLeft === null

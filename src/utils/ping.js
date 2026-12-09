@@ -91,7 +91,7 @@ export function pingTitle(entry) {
 
   const lines = [];
   lines.push(entry.method === 'tunnel'
-    ? 'پینگ واقعی از داخل تونل (رفت‌وبرگشت کامل به اینترنت)'
+    ? 'پینگ واقعی از داخل تانل (رفت‌وبرگشت کامل به اینترنت)'
     : 'پینگ واقعی TCP به سرور (بدون زمان DNS)');
   lines.push(`میانه ${entry.ms}ms`);
   if (entry.min != null && entry.max != null) lines.push(`کمینه ${entry.min}ms · بیشینه ${entry.max}ms`);
