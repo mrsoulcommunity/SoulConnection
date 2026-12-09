@@ -52,6 +52,10 @@ const DEFAULT_SETTINGS = {
   runLocalProxyOnStartup: false, // replaces the old autoConnect (migrated in getSettings())
   startMinimized: false,
   restorePreviousSession: false, // renderer-owned UI state; main just persists/exposes it
+  // Renderer-owned too: when a ping sweep finishes, reorder the server list
+  // from the lowest ping to the highest. On by default -- the whole reason to
+  // measure every server is to see the fastest one at the top.
+  sortByPingAfterTest: true,
   minimizeToTray: true,
   autoReconnect: true,
   // How hard auto-reconnect tries before giving up, and the step it backs off
@@ -1403,7 +1407,7 @@ ipcMain.handle('settings:get', () => getSettings());
 
 const LOG_LEVELS = new Set(['none', 'error', 'warning', 'info', 'debug']);
 const BOOLEAN_SETTINGS = new Set([
-  'launchOnStartup', 'runLocalProxyOnStartup', 'startMinimized', 'restorePreviousSession',
+  'launchOnStartup', 'runLocalProxyOnStartup', 'startMinimized', 'restorePreviousSession', 'sortByPingAfterTest',
   'minimizeToTray', 'autoReconnect', 'killSwitchEnabled', 'reduceMotion',
   'lanDirect', 'autoSelectBestServer', 'failoverEnabled', 'backupMonitoring',
   'notifications', 'notifyConnection', 'notifyFailover', 'notifyUpdates',

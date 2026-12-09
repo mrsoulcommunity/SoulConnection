@@ -184,6 +184,12 @@ export default function SettingsView({
                 checked={settings.restorePreviousSession}
                 onChange={(v) => onUpdate({ restorePreviousSession: v })}
               />
+              <Toggle
+                label="مرتب‌سازی بر اساس پینگ بعد از تست"
+                hint="وقتی پینگ همه‌ی سرورها گرفته شد، فهرست از کمترین پینگ به بیشترین مرتب می‌شود تا سریع‌ترین سرورها بالا باشند"
+                checked={settings.sortByPingAfterTest !== false}
+                onChange={(v) => onUpdate({ sortByPingAfterTest: v })}
+              />
             </Section>
 
             <Section title="اتصال مجدد خودکار" icon="refresh" description="رفتار برنامه وقتی تانل ناخواسته قطع می‌شود">

@@ -348,7 +348,7 @@ function ServerList({
   pingSweep, onCancelPingAll,
   onRefreshSubscription, onUpdateAllSubscriptions, onDeleteSubscription,
   onConnectTo, onDisconnect, onRenameProfile, onEditProfile, onUpdateSubscription, onToast,
-  initialQuery, initialSortBy, initialCollapsed, onSessionChange,
+  initialQuery, initialSortBy, initialCollapsed, onSessionChange, sortByPingAfterTest,
 }) {
   const [query, setQuery] = useState(initialQuery || '');
   const [sortBy, setSortByState] = useState(() => initialSortBy || loadSort() || 'default');
@@ -456,20 +456,21 @@ function ServerList({
 
   const sweeping = !!pingSweep && pingSweep.running;
 
-  // Measuring every server is asking "which one is fastest?", so when a full
-  // sweep finishes the list answers it -- but only from the untouched default
-  // order. Someone who chose "name" or "favourites" made a choice, and a sweep
-  // finishing is not a reason to overrule it. Waits for the END of the sweep:
-  // re-sorting while results land would shuffle rows under the cursor.
+  // Measuring servers is asking "which one is fastest?", so when a sweep
+  // finishes the list answers it -- if the user has that setting on (it is the
+  // "sort by ping after test" switch in Settings). It overrides whatever order
+  // was selected, because that is what the switch says; with it off nothing
+  // here ever changes the order. Waits for the END of the sweep: re-sorting
+  // while results land would shuffle rows under the cursor.
   const wasSweepingRef = useRef(false);
   useEffect(() => {
     const was = wasSweepingRef.current;
     wasSweepingRef.current = sweeping;
-    if (was && !sweeping && pingSweep && !pingSweep.cancelled && pingSweep.ok > 0
-        && pingSweep.scope === 'all' && sortBy === 'default') {
+    if (sortByPingAfterTest && was && !sweeping && pingSweep && !pingSweep.cancelled
+        && pingSweep.ok > 0 && sortBy !== 'ping') {
       setSortBy('ping');
     }
-  }, [sweeping, pingSweep, sortBy, setSortBy]);
+  }, [sweeping, pingSweep, sortBy, setSortBy, sortByPingAfterTest]);
 
   const handleSubRealPing = useCallback((sub, items) => {
     if (sweeping) {

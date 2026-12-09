@@ -208,6 +208,7 @@ export default function App() {
             onToast={showToast}
             initialQuery={sessionRef.current.query}
             initialSortBy={sessionRef.current.sortBy}
+            sortByPingAfterTest={settings?.sortByPingAfterTest !== false}
             initialCollapsed={sessionRef.current.collapsed}
             onSessionChange={handleSessionChange}
           />

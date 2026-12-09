@@ -112,6 +112,7 @@ const DEFAULT_SETTINGS = {
   runLocalProxyOnStartup: false,
   startMinimized: false,
   restorePreviousSession: false,
+  sortByPingAfterTest: true,
   minimizeToTray: true,
   autoReconnect: true,
   reconnectAttempts: 5,
