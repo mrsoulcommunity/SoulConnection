@@ -82,6 +82,17 @@ export default function App() {
 
   const [finderOpen, setFinderOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [dockOpen, setDockOpen] = useState(() => {
+    try { return localStorage.getItem('soul.connectDock.open.v1') === '1'; }
+    catch { return false; }
+  });
+  const toggleDock = useCallback(() => {
+    setDockOpen((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('soul.connectDock.open.v1', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }, []);
   useGlobalShortcuts({
     finderOpen,
     setFinderOpen,
@@ -296,21 +307,42 @@ export default function App() {
                 onToggle={connection.handleToggleConnect}
                 onSetMode={connection.handleSetMode}
               />
-              {/* Sits between the hero and the metrics rail: the hero is the
-                  action, this is the proof it worked, the rail is the running
-                  telemetry. It renders nothing at all while disconnected, so
-                  the idle screen stays exactly as it was. */}
-              <TunnelStatus
-                connectionState={connectionState}
-                connectionMode={connectionMode}
-                activeProfile={activeProfile}
-                systemProxy={systemProxy}
-                onToast={showToast}
-              />
-              {/* The last minute of the tunnel. Renders nothing at all while
-                  disconnected, exactly like TunnelStatus above it, so the idle
-                  screen is untouched. */}
-              <TrafficGraph connectionState={connectionState} />
+              {/* Bottom telemetry dock (TunnelStatus + TrafficGraph): closed by default,
+                  with a hover-revealed centered handle near the bottom bar. */}
+              <div className={`telemetry-dock ${dockOpen ? 'open' : 'collapsed'}`}>
+                {connectionState === 'connected' && (
+                  <div className="dock-trigger-zone">
+                    <button
+                      type="button"
+                      className="dock-handle"
+                      onClick={toggleDock}
+                      aria-expanded={dockOpen}
+                      aria-label={dockOpen ? 'جمع‌کردن وضعیت تانل و ترافیک' : 'نمایش وضعیت تانل و ترافیک'}
+                      title={dockOpen ? 'جمع‌کردن وضعیت تانل و ترافیک' : 'نمایش وضعیت تانل و ترافیک'}
+                    >
+                      <span className={`dock-handle-chev ${dockOpen ? '' : 'up'}`} aria-hidden="true">
+                        <Icon name="chevron" size={14} />
+                      </span>
+                    </button>
+                  </div>
+                )}
+                <div
+                  className="telemetry-dock-body"
+                  aria-hidden={!dockOpen || undefined}
+                  inert={!dockOpen ? '' : undefined}
+                >
+                  <div className="telemetry-dock-inner">
+                    <TunnelStatus
+                      connectionState={connectionState}
+                      connectionMode={connectionMode}
+                      activeProfile={activeProfile}
+                      systemProxy={systemProxy}
+                      onToast={showToast}
+                    />
+                    <TrafficGraph connectionState={connectionState} />
+                  </div>
+                </div>
+              </div>
             </div>
           ) : tab === 'insights' ? (
             <div className="settings-pane" key="insights">
