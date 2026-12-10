@@ -90,11 +90,17 @@ function Field({ label, children, wide, mono, title, onClick, className = '' }) 
   );
 }
 
-function TunnelStatus({ connectionState, connectionMode, activeProfile, systemProxy, onToast }) {
+const noopUnsub = () => {};
+
+function TunnelStatus({ connectionState, connectionMode, activeProfile, systemProxy, visible = true, onToast }) {
   // The quality bars are the only thing here that moves on the telemetry tick,
   // so it is subscribed to directly instead of arriving as a prop -- App no
-  // longer re-renders for it at all. See telemetryStore.js.
-  const { latencyMs } = useSyncExternalStore(telemetry.subscribe, telemetry.getSnapshot);
+  // longer re-renders for it at all. Only subscribe while the dock is open
+  // so collapsed panels do zero work on 1s ticks. See telemetryStore.js.
+  const shown = connectionState === 'connected' || connectionState === 'connecting';
+  const trackTelemetry = shown && visible;
+  const subscribeTelemetry = useCallback((fn) => (trackTelemetry ? telemetry.subscribe(fn) : noopUnsub), [trackTelemetry]);
+  const { latencyMs } = useSyncExternalStore(subscribeTelemetry, telemetry.getSnapshot);
   const [status, setStatus] = useState({ phase: 'idle' });
   const [busy, setBusy] = useState(false);
   // Defaults to compact: the panel should earn its space, not claim it.
@@ -151,8 +157,6 @@ function TunnelStatus({ connectionState, connectionMode, activeProfile, systemPr
   // ring jump by half that on every connect and every disconnect. Kept in the
   // tree, its height is a transition instead of a reflow, and the hero stays
   // put. Hooks all run above this line, so nothing about their order changes.
-  const shown = connectionState === 'connected' || connectionState === 'connecting';
-
   const connecting = connectionState === 'connecting';
   const phase = connecting ? 'probing' : status.phase;
   const working = phase === 'probing' || phase === 'refreshing' || busy;

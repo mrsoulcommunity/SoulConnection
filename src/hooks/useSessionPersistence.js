@@ -13,6 +13,10 @@ export default function useSessionPersistence(settings) {
   const sessionRef = useRef(null);
   if (sessionRef.current === null) sessionRef.current = loadSession() || {};
   const [tab, setTab] = useState(() => sessionRef.current.tab || 'servers');
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const restoreRef = useRef(!!settings?.restorePreviousSession);
+  restoreRef.current = !!settings?.restorePreviousSession;
 
   // Persist the active tab whenever it changes, but only while the setting is
   // on -- and wipe any stored session the moment it's turned off, so a
@@ -27,11 +31,12 @@ export default function useSessionPersistence(settings) {
   }, [tab, settings]);
 
   // Debounced report from ServerList of query/sortBy/collapsed -- merged
-  // into the same stored session object as `tab`.
+  // into the same stored session object as `tab`. Kept identity-stable so
+  // switching tabs or changing unrelated settings never re-renders ServerList.
   const handleSessionChange = useCallback((partial) => {
     sessionRef.current = { ...sessionRef.current, ...partial };
-    if (settings?.restorePreviousSession) saveSession({ ...sessionRef.current, tab });
-  }, [tab, settings]);
+    if (restoreRef.current) saveSession({ ...sessionRef.current, tab: tabRef.current });
+  }, []);
 
   return { tab, setTab, sessionRef, handleSessionChange };
 }

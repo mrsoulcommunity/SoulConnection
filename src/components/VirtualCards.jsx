@@ -57,7 +57,7 @@ export default function VirtualCards({
   const wrapperRef = useRef(null);
   // In "scroller" mode the element that holds the rows is the scroller itself.
   const hostRef = hostMode === 'scroller' ? scrollRef : wrapperRef;
-  const metricsRef = useRef({ row: FALLBACK_ROW, gap: FALLBACK_GAP });
+  const metricsRef = useRef({ row: FALLBACK_ROW, gap: FALLBACK_GAP, paddingTop: 0 });
   // Seeded with a screenful rather than zero: the first paint has to show
   // something, and it also has to contain a real card for `measure` to read.
   const [range, setRange] = useState(() => ({ start: 0, end: Math.min(items.length, 40) }));
@@ -77,27 +77,31 @@ export default function VirtualCards({
 
   const measure = useCallback(() => {
     const host = hostRef.current;
+    const scroller = scrollRef && scrollRef.current;
     const card = host && host.querySelector(rowSelector);
     if (!card) return;
     const h = card.getBoundingClientRect().height;
     const cs = getComputedStyle(host);
     const g = parseFloat(cs.rowGap || cs.gap);
+    const paddingTop = hostMode === 'scroller' && scroller
+      ? (parseFloat(getComputedStyle(scroller).paddingTop) || 0)
+      : 0;
     if (!(h > 0)) return;
     // Measured rather than hard-coded so a change to the row's padding or to
     // the type scale cannot silently desynchronise the spacers from reality --
     // which shows up as a scrollbar that drifts while you drag it.
-    const next = { row: h, gap: Number.isFinite(g) ? g : FALLBACK_GAP };
+    const next = { row: h, gap: Number.isFinite(g) ? g : FALLBACK_GAP, paddingTop };
     const cur = metricsRef.current;
-    if (cur.row === next.row && cur.gap === next.gap) return;
+    if (cur.row === next.row && cur.gap === next.gap && cur.paddingTop === next.paddingTop) return;
     metricsRef.current = next;
     setMetricsVersion((v) => v + 1);
-  }, [rowSelector, hostRef]);
+  }, [rowSelector, hostRef, scrollRef, hostMode]);
 
   const recompute = useCallback(() => {
     const host = hostRef.current;
     const scroller = scrollRef && scrollRef.current;
     if (!host || !scroller) return;
-    const { row, gap } = metricsRef.current;
+    const { row, gap, paddingTop } = metricsRef.current;
     const stride = row + gap;
     // Where the row column starts inside the scroller's content box.
     //
@@ -108,7 +112,7 @@ export default function VirtualCards({
     // to `scrollTop` for it and the window would be pinned to the top forever.
     // When the scroller is the host, the rows begin at its content edge.
     const hostTop = hostMode === 'scroller'
-      ? (parseFloat(getComputedStyle(scroller).paddingTop) || 0)
+      ? paddingTop
       : host.getBoundingClientRect().top
         - scroller.getBoundingClientRect().top
         + scroller.scrollTop;

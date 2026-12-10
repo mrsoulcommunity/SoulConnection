@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import SelectMenu from './SelectMenu.jsx';
 import ContextMenu from './ContextMenu.jsx';
@@ -128,6 +128,22 @@ function saveSort(v) {
   } catch {}
 }
 
+// Cache normalized name/address strings per profile object so typing in the
+// search box over thousands of servers doesn't re-run regex folding N times
+// per keystroke.
+const normProfileCache = new WeakMap();
+function normalizedFields(profile) {
+  let entry = normProfileCache.get(profile);
+  if (!entry) {
+    entry = {
+      name: normalizeSearch(profile.name),
+      addr: normalizeSearch(profile.address),
+    };
+    normProfileCache.set(profile, entry);
+  }
+  return entry;
+}
+
 // Memoized so a ping/traffic tick that changes one card's `ms` (or unrelated
 // App state) doesn't re-render every other card in a list that can run into
 // the hundreds. Relies on `onSelect`/`onSwipeDelete`/`onPing`/`onContextMenu`
@@ -136,15 +152,19 @@ const ServerCard = React.memo(function ServerCard({
   profile, active, ping, onSelect, onRequestDelete, onSwipeDelete, onPing, onEdit, onShare, onContextMenu,
 }) {
   const cardRef = useRef(null);
+  const faceRef = useRef(null);
   const dragRef = useRef(null);
+  const swipeRafRef = useRef(0);
+  const latestOffsetRef = useRef(0);
   const suppressClickRef = useRef(false);
   const removeTimerRef = useRef(null);
   const [swiping, setSwiping] = useState(false);
-  const [swipe, setSwipe] = useState({ offset: 0, dir: null, armed: false });
+  const [swipeMeta, setSwipeMeta] = useState({ active: false, dir: null, armed: false });
   const [removing, setRemoving] = useState(false);
 
   useEffect(() => () => {
     if (removeTimerRef.current) clearTimeout(removeTimerRef.current);
+    if (swipeRafRef.current) cancelAnimationFrame(swipeRafRef.current);
   }, []);
 
   const handlePointerDown = useCallback((e) => {
@@ -166,6 +186,13 @@ const ServerCard = React.memo(function ServerCard({
     const offset = dir === 'left' ? -damped : damped;
     const threshold = Math.max(78, Math.min(114, width * 0.34));
     return { offset, dir, armed: damped >= threshold };
+  }, []);
+
+  const applyFaceTransform = useCallback(() => {
+    swipeRafRef.current = 0;
+    if (faceRef.current) {
+      faceRef.current.style.transform = `translate3d(${latestOffsetRef.current}px, 0, 0)`;
+    }
   }, []);
 
   const handlePointerMove = useCallback((e) => {
@@ -190,10 +217,16 @@ const ServerCard = React.memo(function ServerCard({
     }
 
     const next = computeSwipe(dx, d.width);
-    setSwipe((prev) => (
-      prev.offset === next.offset && prev.dir === next.dir && prev.armed === next.armed ? prev : next
+    latestOffsetRef.current = next.offset;
+    if (!swipeRafRef.current) {
+      swipeRafRef.current = requestAnimationFrame(applyFaceTransform);
+    }
+    setSwipeMeta((prev) => (
+      prev.active && prev.dir === next.dir && prev.armed === next.armed
+        ? prev
+        : { active: true, dir: next.dir, armed: next.armed }
     ));
-  }, [computeSwipe]);
+  }, [computeSwipe, applyFaceTransform]);
 
   const finishPointer = useCallback((e) => {
     const d = dragRef.current;
@@ -206,6 +239,10 @@ const ServerCard = React.memo(function ServerCard({
     } catch {}
 
     if (!d.swiping) return;
+    if (swipeRafRef.current) {
+      cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = 0;
+    }
     requestAnimationFrame(() => { suppressClickRef.current = false; });
 
     const { dir, armed } = computeSwipe(e.clientX - d.startX, d.width);
@@ -214,7 +251,10 @@ const ServerCard = React.memo(function ServerCard({
     setSwiping(false);
     if (triggered && dir === 'left') {
       setRemoving(true);
-      setSwipe({ offset: -(d.width + 40), dir: 'left', armed: true });
+      setSwipeMeta({ active: true, dir: 'left', armed: true });
+      if (faceRef.current) {
+        faceRef.current.style.transform = `translate3d(${-(d.width + 40)}px, 0, 0)`;
+      }
       removeTimerRef.current = setTimeout(() => {
         onSwipeDelete(profile);
       }, 170);
@@ -222,7 +262,10 @@ const ServerCard = React.memo(function ServerCard({
       if (triggered && dir === 'right') {
         onPing(profile.id);
       }
-      setSwipe({ offset: 0, dir: null, armed: false });
+      setSwipeMeta({ active: false, dir: null, armed: false });
+      if (faceRef.current) {
+        faceRef.current.style.transform = '';
+      }
     }
   }, [computeSwipe, onPing, onSwipeDelete, profile]);
 
@@ -238,14 +281,14 @@ const ServerCard = React.memo(function ServerCard({
     }
   }, [onRequestDelete, profile]);
 
-  const showReveal = swipe.offset !== 0 || removing;
-  const isDeleteSwipe = swipe.dir === 'left';
-  const isPingSwipe = swipe.dir === 'right';
+  const showReveal = swipeMeta.active || removing;
+  const isDeleteSwipe = swipeMeta.dir === 'left';
+  const isPingSwipe = swipeMeta.dir === 'right';
 
   return (
     <div
       ref={cardRef}
-      className={`server-card ${active ? 'active' : ''} ${swiping ? 'swiping' : ''} ${swipe.armed ? 'armed' : ''} ${isDeleteSwipe ? 'swipe-left' : ''} ${isPingSwipe ? 'swipe-right' : ''} ${removing ? 'removing' : ''}`}
+      className={`server-card ${active ? 'active' : ''} ${swiping ? 'swiping' : ''} ${swipeMeta.armed ? 'armed' : ''} ${isDeleteSwipe ? 'swipe-left' : ''} ${isPingSwipe ? 'swipe-right' : ''} ${removing ? 'removing' : ''}`}
       onContextMenu={(e) => onContextMenu(e, profile)}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -260,14 +303,14 @@ const ServerCard = React.memo(function ServerCard({
           <span className="swipe-trash">
             <Icon name={isDeleteSwipe ? 'trash' : 'gauge'} size={14} />
             <span className="swipe-hint">
-              {swipe.armed ? 'رها کن' : (isDeleteSwipe ? 'حذف' : 'پینگ')}
+              {swipeMeta.armed ? 'رها کن' : (isDeleteSwipe ? 'حذف' : 'پینگ')}
             </span>
           </span>
         </div>
       )}
       <div
+        ref={faceRef}
         className="server-card-face"
-        style={showReveal ? { transform: `translateX(${swipe.offset}px)` } : undefined}
       >
         <div className="proto-rail" aria-hidden="true">
           <span>{profile.protocol === 'shadowsocks' ? 'ss' : (profile.protocol || 'cfg')}</span>
@@ -351,6 +394,7 @@ function ServerList({
   initialQuery, initialSortBy, initialCollapsed, onSessionChange, sortByPingAfterTest,
 }) {
   const [query, setQuery] = useState(initialQuery || '');
+  const deferredQuery = useDeferredValue(query);
   const [sortBy, setSortByState] = useState(() => initialSortBy || loadSort() || 'default');
   const setSortBy = useCallback((v) => {
     setSortByState(v);
@@ -369,7 +413,7 @@ function ServerList({
   const handleListScroll = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
-    el.classList.add('is-scrolling');
+    if (!el.classList.contains('is-scrolling')) el.classList.add('is-scrolling');
     if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     scrollTimerRef.current = setTimeout(() => {
       el.classList.remove('is-scrolling');
@@ -522,10 +566,11 @@ function ServerList({
   // identical every time. `null` here is a stable value, so the memo holds.
   const pingsForSort = sortBy === 'ping' ? pings : null;
   const filtered = useMemo(() => {
-    const q = normalizeSearch(query);
-    let list = !q ? profiles : profiles.filter((p) =>
-      normalizeSearch(p.name).includes(q) || normalizeSearch(p.address).includes(q)
-    );
+    const q = normalizeSearch(deferredQuery);
+    let list = !q ? profiles : profiles.filter((p) => {
+      const f = normalizedFields(p);
+      return f.name.includes(q) || f.addr.includes(q);
+    });
     if (sortBy === 'name') {
       list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
     } else if (sortBy === 'fav') {
@@ -544,7 +589,7 @@ function ServerList({
       });
     }
     return list;
-  }, [profiles, query, sortBy, pingsForSort]);
+  }, [profiles, deferredQuery, sortBy, pingsForSort]);
 
   const groups = useMemoGroups(filtered, subscriptions, pinnedSubIds);
 
@@ -683,13 +728,13 @@ function ServerList({
           <div className="list-empty">
             <Icon name="search" size={22} />
             <p>
-              {query.trim()
+              {deferredQuery.trim()
                 // <bdi> so a Latin or mixed query can't reorder the Farsi
                 // sentence it is quoted inside.
-                ? <>سروری با «<bdi>{query.trim()}</bdi>» پیدا نشد</>
+                ? <>سروری با «<bdi>{deferredQuery.trim()}</bdi>» پیدا نشد</>
                 : 'سروری برای نمایش نیست'}
             </p>
-            {query.trim() && (
+            {deferredQuery.trim() && (
               <button className="btn" onClick={() => setQuery('')}>پاک‌کردن جستجو</button>
             )}
           </div>

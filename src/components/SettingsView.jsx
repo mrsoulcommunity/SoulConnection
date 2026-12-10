@@ -111,7 +111,10 @@ export default function SettingsView({
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [showAllUsage, setShowAllUsage] = useState(false);
   const viewRef = useRef(null);
-  const totalUsage = (profiles || []).reduce((sum, p) => sum + (p.totalBytes || 0), 0);
+  const totalUsage = useMemo(
+    () => (profiles || []).reduce((sum, p) => sum + (p.totalBytes || 0), 0),
+    [profiles]
+  );
   const usedProfiles = useMemo(
     () => (profiles || [])
       .filter((p) => p.totalBytes > 0)

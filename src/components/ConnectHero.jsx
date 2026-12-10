@@ -39,8 +39,10 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
       <div className={`ring-wrap ${phase}`}>
         <svg className="ring-svg" viewBox="0 0 200 200" aria-hidden="true">
           <circle className="ring-track" cx="100" cy="100" r="88" />
-          <circle className="ring-spin" cx="100" cy="100" r="88" />
           <circle className="ring-arc" cx="100" cy="100" r="88" />
+        </svg>
+        <svg className="ring-svg ring-spin-svg" viewBox="0 0 200 200" aria-hidden="true">
+          <circle className="ring-spin" cx="100" cy="100" r="88" />
         </svg>
         <button className="connect-btn" onClick={onToggle} disabled={busy} aria-busy={busy || undefined}>
           <Icon name="power" size={28} strokeWidth={2} />

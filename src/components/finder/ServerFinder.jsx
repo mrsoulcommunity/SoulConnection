@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Icon from '../Icon.jsx';
 import ContextMenu from '../ContextMenu.jsx';
 import useDialogChrome from '../../hooks/useDialogChrome.js';
@@ -19,6 +19,7 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   if (prefsRef.current === null) prefsRef.current = loadPrefs();
 
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [searchFocused, setSearchFocused] = useState(false);
   const [recent, setRecent] = useState(loadRecent);
   const [chips, setChips] = useState({ fav: false, tested: false, protocols: [] });
@@ -51,14 +52,21 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
     engine.setProfileNames(Object.fromEntries(profiles.map((p) => [p.id, p.name || p.address])));
   }, [profiles]);
 
+  const indexed = useMemo(() => profiles.map((p) => {
+    const geo = countryOf(p);
+    const sub = subsById[p.subId];
+    const hay = normalizeSearch([p.name, p.address, p.protocol, p.network, p.security, sub?.name, geo?.label, geo?.iso]
+      .filter(Boolean).join(' '));
+    return { profile: p, geo, hay };
+  }), [profiles, subsById]);
+
   const facets = useMemo(() => {
     const protocols = new Map();
     const countries = new Map();
     const networks = new Set();
     const securities = new Set();
-    for (const p of profiles) {
+    for (const { profile: p, geo } of indexed) {
       protocols.set(p.protocol, (protocols.get(p.protocol) || 0) + 1);
-      const geo = countryOf(p);
       if (geo) countries.set(geo.iso, geo);
       if (p.network) networks.add(p.network);
       if (p.security) securities.add(p.security);
@@ -69,27 +77,26 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
       networks: [...networks],
       securities: [...securities],
     };
-  }, [profiles]);
+  }, [indexed]);
 
   const filtered = useMemo(() => {
-    const tokens = normalizeSearch(query).split(' ').filter(Boolean);
-    let list = profiles.filter((p) => {
-      if (chips.fav && !p.favorite) return false;
-      if (chips.tested && t.results[p.id]?.status !== 'ok') return false;
-      if (chips.protocols.length && !chips.protocols.includes(p.protocol)) return false;
-      if (adv.sub && p.subId !== adv.sub) return false;
-      if (adv.network && p.network !== adv.network) return false;
-      if (adv.security && p.security !== adv.security) return false;
-      const geo = countryOf(p);
-      if (adv.country && geo?.iso !== adv.country) return false;
-      if (tokens.length) {
-        const sub = subsById[p.subId];
-        const hay = normalizeSearch([p.name, p.address, p.protocol, p.network, p.security, sub?.name, geo?.label, geo?.iso]
-          .filter(Boolean).join(' '));
-        if (!tokens.every((tk) => hay.includes(tk))) return false;
-      }
-      return true;
-    });
+    // While the live dashboard is showing, the list isn't mounted -- don't pay
+    // to re-filter and re-sort thousands of rows on every test frame.
+    if (view !== 'list') return [];
+    const tokens = normalizeSearch(deferredQuery).split(' ').filter(Boolean);
+    const matched = [];
+    for (const item of indexed) {
+      const { profile: p, geo, hay } = item;
+      if (chips.fav && !p.favorite) continue;
+      if (chips.tested && t.results[p.id]?.status !== 'ok') continue;
+      if (chips.protocols.length && !chips.protocols.includes(p.protocol)) continue;
+      if (adv.sub && p.subId !== adv.sub) continue;
+      if (adv.network && p.network !== adv.network) continue;
+      if (adv.security && p.security !== adv.security) continue;
+      if (adv.country && geo?.iso !== adv.country) continue;
+      if (tokens.length && !tokens.every((tk) => hay.includes(tk))) continue;
+      matched.push(item);
+    }
 
     const val = (p) => {
       const r = t.results[p.id];
@@ -107,11 +114,15 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
         default: return 0;
       }
     };
-    if (sortBy === 'name') list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'fa'));
-    else if (sortBy === 'country') list = [...list].sort((a, b) => (countryOf(a)?.label || '～').localeCompare(countryOf(b)?.label || '～', 'fa'));
-    else list = [...list].sort((a, b) => val(a) - val(b));
-    return list;
-  }, [profiles, query, chips, adv, sortBy, priority, t.results, subsById]);
+    if (sortBy === 'name') {
+      matched.sort((a, b) => (a.profile.name || '').localeCompare(b.profile.name || '', 'fa'));
+    } else if (sortBy === 'country') {
+      matched.sort((a, b) => (a.geo?.label || '～').localeCompare(b.geo?.label || '～', 'fa'));
+    } else if (sortBy !== 'default') {
+      matched.sort((a, b) => val(a.profile) - val(b.profile));
+    }
+    return matched.map((item) => item.profile);
+  }, [view, indexed, deferredQuery, chips, adv, sortBy, priority, t.results]);
 
   const selIdx = useMemo(
     () => (selectedId == null ? -1 : filtered.findIndex((p) => p.id === selectedId)),
@@ -153,13 +164,13 @@ export default function ServerFinder({ profiles, subscriptions, activeProfileId,
   }, [filtered, running, commitRecent, query, mode]);
 
   const recommendation = useMemo(() => {
-    if (running) return null;
+    if (running || view !== 'list') return null;
     return recommend(filtered, t.results, priority);
-  }, [filtered, t.results, priority, running]);
+  }, [filtered, t.results, priority, running, view]);
 
   const testedCount = useMemo(
-    () => filtered.filter((p) => t.results[p.id]?.status === 'ok').length,
-    [filtered, t.results]
+    () => (view === 'list' ? filtered.filter((p) => t.results[p.id]?.status === 'ok').length : 0),
+    [filtered, t.results, view]
   );
 
   const moveSelection = useCallback((delta, absolute) => {

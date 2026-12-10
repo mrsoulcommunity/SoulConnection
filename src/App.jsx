@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import TitleBar from './components/TitleBar.jsx';
 import ServerList from './components/ServerList.jsx';
 import AddModal from './components/AddModal.jsx';
@@ -68,6 +68,12 @@ export default function App() {
   } = main;
 
   const { tab, setTab, sessionRef, handleSessionChange } = useSessionPersistence(settings);
+  // Keep visited tabs mounted (hidden via display:none) so switching back and
+  // forth is instantaneous and preserves scroll/filter state without paying
+  // startup cost for tabs never opened yet.
+  const visitedTabsRef = useRef({ servers: true });
+  visitedTabsRef.current[tab] = true;
+  const visitedTabs = visitedTabsRef.current;
   const connection = useConnection(main, showToast);
   const library = useLibrary(main, showToast);
   const routingActions = useRoutingActions(main, showToast);
@@ -159,7 +165,6 @@ export default function App() {
     <div
       className={`app-shell ${chrome.windowMaximized ? 'maximized' : ''} ${sidebar.dragging ? 'resizing' : ''}`}
       ref={sidebar.shellRef}
-      style={{ '--sidebar-w': `${sidebar.width}px` }}
     >
       <TitleBar
         maximized={chrome.windowMaximized}
@@ -299,79 +304,97 @@ export default function App() {
             </div>
           </header>
 
-          {tab === 'servers' ? (
-            <div className="connect-pane">
-              <ConnectHero
-                phase={connection.heroPhase}
-                connectionMode={connectionMode}
-                target={heroTarget}
-                onToggle={connection.handleToggleConnect}
-                onSetMode={connection.handleSetMode}
-              />
-              {/* In proxy mode the tunnel is only a local port until Windows is
-                  pointed at it. Connected with that switched off, nothing on
-                  the machine uses the tunnel -- say so here, where the user is
-                  looking, with the fix one click away rather than in
-                  Settings > Network. */}
-              {connectionState === 'connected' && connectionMode === 'proxy'
-                && !systemProxy.desired && !systemProxy.active && (
-                <button
-                  type="button"
-                  className="sysproxy-hint"
-                  onClick={() => systemProxyActions.handleSystemProxySetDesired(true)}
-                  title="پروکسی سیستم خاموش است و برنامه‌ها از تانل استفاده نمی‌کنند — برای روشن‌کردن کلیک کن"
-                >
-                  <Icon name="info" size={12} />
-                  پروکسی سیستم خاموش است · برای استفاده از تانل روشنش کن
-                </button>
+          <div
+            className="connect-pane"
+            hidden={tab !== 'servers'}
+            inert={tab !== 'servers' ? '' : undefined}
+          >
+            <ConnectHero
+              phase={connection.heroPhase}
+              connectionMode={connectionMode}
+              target={heroTarget}
+              onToggle={connection.handleToggleConnect}
+              onSetMode={connection.handleSetMode}
+            />
+            {/* In proxy mode the tunnel is only a local port until Windows is
+                pointed at it. Connected with that switched off, nothing on
+                the machine uses the tunnel -- say so here, where the user is
+                looking, with the fix one click away rather than in
+                Settings > Network. */}
+            {connectionState === 'connected' && connectionMode === 'proxy'
+              && !systemProxy.desired && !systemProxy.active && (
+              <button
+                type="button"
+                className="sysproxy-hint"
+                onClick={() => systemProxyActions.handleSystemProxySetDesired(true)}
+                title="پروکسی سیستم خاموش است و برنامه‌ها از تانل استفاده نمی‌کنند — برای روشن‌کردن کلیک کن"
+              >
+                <Icon name="info" size={12} />
+                پروکسی سیستم خاموش است · برای استفاده از تانل روشنش کن
+              </button>
+            )}
+            {/* Bottom telemetry dock (TunnelStatus + TrafficGraph): closed by default,
+                with a hover-revealed centered handle near the bottom bar. */}
+            <div className={`telemetry-dock ${dockOpen ? 'open' : 'collapsed'}`}>
+              {connectionState === 'connected' && (
+                <div className="dock-trigger-zone">
+                  <button
+                    type="button"
+                    className="dock-handle"
+                    onClick={toggleDock}
+                    aria-expanded={dockOpen}
+                    aria-label={dockOpen ? 'جمع‌کردن وضعیت تانل و ترافیک' : 'نمایش وضعیت تانل و ترافیک'}
+                    title={dockOpen ? 'جمع‌کردن وضعیت تانل و ترافیک' : 'نمایش وضعیت تانل و ترافیک'}
+                  >
+                    <span className={`dock-handle-chev ${dockOpen ? '' : 'up'}`} aria-hidden="true">
+                      <Icon name="chevron" size={14} />
+                    </span>
+                  </button>
+                </div>
               )}
-              {/* Bottom telemetry dock (TunnelStatus + TrafficGraph): closed by default,
-                  with a hover-revealed centered handle near the bottom bar. */}
-              <div className={`telemetry-dock ${dockOpen ? 'open' : 'collapsed'}`}>
-                {connectionState === 'connected' && (
-                  <div className="dock-trigger-zone">
-                    <button
-                      type="button"
-                      className="dock-handle"
-                      onClick={toggleDock}
-                      aria-expanded={dockOpen}
-                      aria-label={dockOpen ? 'جمع‌کردن وضعیت تانل و ترافیک' : 'نمایش وضعیت تانل و ترافیک'}
-                      title={dockOpen ? 'جمع‌کردن وضعیت تانل و ترافیک' : 'نمایش وضعیت تانل و ترافیک'}
-                    >
-                      <span className={`dock-handle-chev ${dockOpen ? '' : 'up'}`} aria-hidden="true">
-                        <Icon name="chevron" size={14} />
-                      </span>
-                    </button>
-                  </div>
-                )}
-                <div
-                  className="telemetry-dock-body"
-                  aria-hidden={!dockOpen || undefined}
-                  inert={!dockOpen ? '' : undefined}
-                >
-                  <div className="telemetry-dock-inner">
-                    <TunnelStatus
-                      connectionState={connectionState}
-                      connectionMode={connectionMode}
-                      activeProfile={activeProfile}
-                      systemProxy={systemProxy}
-                      onToast={showToast}
-                    />
-                    <TrafficGraph connectionState={connectionState} />
-                  </div>
+              <div
+                className="telemetry-dock-body"
+                aria-hidden={!dockOpen || undefined}
+                inert={!dockOpen ? '' : undefined}
+              >
+                <div className="telemetry-dock-inner">
+                  <TunnelStatus
+                    connectionState={connectionState}
+                    connectionMode={connectionMode}
+                    activeProfile={activeProfile}
+                    systemProxy={systemProxy}
+                    visible={dockOpen && tab === 'servers'}
+                    onToast={showToast}
+                  />
+                  <TrafficGraph connectionState={connectionState} visible={dockOpen && tab === 'servers'} />
                 </div>
               </div>
             </div>
-          ) : tab === 'insights' ? (
-            <div className="settings-pane" key="insights">
+          </div>
+
+          {visitedTabs.insights && (
+            <div
+              className="settings-pane"
+              key="insights"
+              hidden={tab !== 'insights'}
+              inert={tab !== 'insights' ? '' : undefined}
+            >
               <UsageInsights
+                active={tab === 'insights'}
                 connectionState={connectionState}
                 onUpdateSettings={settingsActions.handleUpdateSettings}
                 onToast={showToast}
               />
             </div>
-          ) : tab === 'routing' ? (
-            <div className="settings-pane" key="routing">
+          )}
+
+          {visitedTabs.routing && (
+            <div
+              className="settings-pane"
+              key="routing"
+              hidden={tab !== 'routing'}
+              inert={tab !== 'routing' ? '' : undefined}
+            >
               <RoutingRules
                 routing={routing}
                 connectionState={connectionState}
@@ -386,8 +409,15 @@ export default function App() {
                 onReconnect={connection.handleReconnect}
               />
             </div>
-          ) : (
-            <div className="settings-pane" key="settings">
+          )}
+
+          {visitedTabs.settings && (
+            <div
+              className="settings-pane"
+              key="settings"
+              hidden={tab !== 'settings'}
+              inert={tab !== 'settings' ? '' : undefined}
+            >
               {settings && (
                 <SettingsView
                   settings={settings}

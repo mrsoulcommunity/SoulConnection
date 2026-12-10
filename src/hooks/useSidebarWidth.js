@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 // ---- The sidebar's width ----
 //
@@ -55,8 +55,9 @@ export default function useSidebarWidth() {
   const [width, setWidth] = useState(load);
   const [dragging, setDragging] = useState(false);
   const shellRef = useRef(null);
-  // The live width during a drag. State is written too (the layout follows it),
-  // but the pointer handler must never read a value React has not committed yet.
+  // The live width during a drag. State is committed once when the gesture
+  // ends so dragging never forces a full-app React reconciliation on every
+  // pointermove frame.
   const widthRef = useRef(width);
 
   const workspaceWidth = useCallback(
@@ -64,9 +65,15 @@ export default function useSidebarWidth() {
     []
   );
 
+  useLayoutEffect(() => {
+    widthRef.current = width;
+    shellRef.current?.style.setProperty('--sidebar-w', `${width}px`);
+  }, [width]);
+
   const apply = useCallback((next, { persist = true } = {}) => {
     const clamped = clamp(next, workspaceWidth());
     widthRef.current = clamped;
+    shellRef.current?.style.setProperty('--sidebar-w', `${clamped}px`);
     setWidth(clamped);
     if (persist) save(clamped);
   }, [workspaceWidth]);
@@ -76,16 +83,28 @@ export default function useSidebarWidth() {
   // stage out of existence. Not persisted: shrinking the window must not
   // permanently forget the width the user chose on a large one.
   useEffect(() => {
-    const onResize = () => {
+    let raf = 0;
+    const clampToWindow = () => {
       const fitted = clamp(widthRef.current, workspaceWidth());
       if (fitted !== widthRef.current) {
         widthRef.current = fitted;
+        shellRef.current?.style.setProperty('--sidebar-w', `${fitted}px`);
         setWidth(fitted);
       }
     };
-    onResize();
+    clampToWindow();
+    const onResize = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        clampToWindow();
+      });
+    };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('resize', onResize);
+    };
   }, [workspaceWidth]);
 
   // Measured from the sidebar's own outer edge rather than from a delta against
@@ -94,18 +113,43 @@ export default function useSidebarWidth() {
   // which a signed delta is not.
   const onPointerDown = useCallback((e) => {
     if (e.button !== 0) return;
-    const sidebar = shellRef.current?.querySelector('.sidebar');
-    if (!sidebar) return;
+    const shell = shellRef.current;
+    const sidebar = shell?.querySelector('.sidebar');
+    if (!shell || !sidebar) return;
     e.preventDefault();
     const rect = sidebar.getBoundingClientRect();
+    const wsWidth = workspaceWidth();
     const rtl = getComputedStyle(document.documentElement).direction === 'rtl';
     const anchor = rtl ? rect.right : rect.left;
     const sign = rtl ? 1 : -1;
+    const separator = e.currentTarget;
 
     setDragging(true);
-    const move = (ev) => apply(sign * (anchor - ev.clientX), { persist: false });
+    let raf = 0;
+    let latestClientX = e.clientX;
+
+    const commitFrame = () => {
+      raf = 0;
+      const clamped = clamp(sign * (anchor - latestClientX), wsWidth);
+      if (clamped !== widthRef.current) {
+        widthRef.current = clamped;
+        shell.style.setProperty('--sidebar-w', `${clamped}px`);
+        separator?.setAttribute('aria-valuenow', String(clamped));
+      }
+    };
+
+    const move = (ev) => {
+      latestClientX = ev.clientX;
+      if (!raf) raf = requestAnimationFrame(commitFrame);
+    };
+
     const up = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        commitFrame();
+      }
       setDragging(false);
+      setWidth(widthRef.current);
       save(widthRef.current);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
@@ -114,7 +158,7 @@ export default function useSidebarWidth() {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
-  }, [apply]);
+  }, [workspaceWidth]);
 
   // The handle is a real separator, so it answers the keys a separator is
   // expected to answer. Without this the only way to widen the sidebar would

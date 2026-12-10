@@ -41,20 +41,27 @@ export default function TestDashboard({
   const okCount = Math.max(0, t.done - t.failed - t.skipped);
   const remaining = Math.max(t.total - t.done, 0);
 
+  const resultsRef = useRef(t.results);
+  resultsRef.current = t.results;
+
+  // Ranked and best only change when a server finishes testing (`t.done`) or
+  // the batch settles (`t.status`/`t.lastBatch`), not on every 16ms live sample
+  // or speed tick.
   const ranked = useMemo(() => {
+    const results = resultsRef.current;
     return batchProfiles
       .map((p) => {
-        const r = t.results[p.id];
+        const r = results[p.id];
         return { p, r, m: extractMetrics(r), score: healthScore(r, priority) };
       })
       .filter((x) => x.r?.status === 'ok' && x.score != null)
       .sort((a, b) => b.score - a.score)
       .slice(0, 6);
-  }, [batchProfiles, t.results, priority]);
+  }, [batchProfiles, t.done, t.status, priority]);
 
   const best = useMemo(
-    () => (t.lastBatch && !running ? recommend(batchProfiles, t.results, priority) : null),
-    [t.lastBatch, running, batchProfiles, t.results, priority]
+    () => (t.lastBatch && !running ? recommend(batchProfiles, resultsRef.current, priority) : null),
+    [t.lastBatch, running, batchProfiles, t.done, priority]
   );
 
   const batch = t.lastBatch;

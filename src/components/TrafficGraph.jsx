@@ -40,15 +40,22 @@ const HEIGHT = 72;
 // that noise is amplified to full height and reads as activity.
 const SPEED_FLOOR = 64 * 1024;
 
-export default function TrafficGraph({ connectionState }) {
-  const { traffic, history } = useSyncExternalStore(telemetry.subscribe, telemetry.getSnapshot);
+const noopUnsub = () => {};
+
+export default function TrafficGraph({ connectionState, visible = true }) {
+  const connected = connectionState === 'connected';
+  const active = connected && visible;
+  const subscribeTelemetry = useCallback((fn) => (active ? telemetry.subscribe(fn) : noopUnsub), [active]);
+  const { traffic, history } = useSyncExternalStore(subscribeTelemetry, telemetry.getSnapshot);
   const [width, setWidth] = useState(0);
   const hostRef = useRef(null);
 
   // Rounded to whole pixels: a fractional width from a percentage layout would
   // otherwise re-render this on every sub-pixel reflow.
   const measure = useCallback((node) => {
-    if (node) setWidth(Math.round(node.clientWidth));
+    if (!node) return;
+    const next = Math.round(node.clientWidth);
+    setWidth((prev) => (prev === next ? prev : next));
   }, []);
 
   useEffect(() => {
@@ -60,10 +67,8 @@ export default function TrafficGraph({ connectionState }) {
     return () => ro.disconnect();
   }, [measure, connectionState]);
 
-  const connected = connectionState === 'connected';
-
   const chart = useMemo(() => {
-    if (!width || !history.length) return null;
+    if (!active || !width || !history.length) return null;
     const down = history.map((h) => h.down);
     const up = history.map((h) => h.up);
     // ONE ceiling for both series, or the two lines are drawn to different

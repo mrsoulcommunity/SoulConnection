@@ -110,9 +110,9 @@ export function Section({ title, icon, description, category: propCategory, chil
     const matched = query
       ? normalizeSearch(searchableText(ref.current)).includes(query)
       : (activeCategory === 'all' || sectionCategory === 'all' || sectionCategory === activeCategory);
-    setHidden(!matched);
+    setHidden((prev) => (prev === !matched ? prev : !matched));
     report(id, matched);
-  });
+  }, [query, activeCategory, sectionCategory, id, report]);
 
   // A card that unmounts must stop being counted.
   useEffect(() => () => report(id, null), [id, report]);

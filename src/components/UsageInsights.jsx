@@ -71,7 +71,7 @@ function Tile({ icon, label, value, sub, mono = false }) {
   );
 }
 
-export default function UsageInsights({ connectionState, onUpdateSettings, onToast }) {
+export default function UsageInsights({ active = true, connectionState, onUpdateSettings, onToast }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -86,10 +86,13 @@ export default function UsageInsights({ connectionState, onUpdateSettings, onToa
     }
   }, []);
 
-  // Re-read whenever the connection state moves, because a session is written
-  // at the moment a tunnel ends -- which IS a state change. Without this the
-  // screen would keep showing a week that stopped at whenever it was opened.
-  useEffect(() => { load(); }, [load, connectionState]);
+  // Re-read whenever the tab is shown or connection state moves while visible,
+  // because a session is written at the moment a tunnel ends -- which IS a
+  // state change. Without this the screen would keep showing a week that
+  // stopped at whenever it was opened.
+  useEffect(() => {
+    if (active) load();
+  }, [active, load, connectionState]);
 
   const handleClear = useCallback(async () => {
     try {
