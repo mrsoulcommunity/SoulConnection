@@ -32,12 +32,35 @@
 // The one thing that must NOT go through the tunnel is xray's own connection to
 // the proxy server -- that would be a routing loop. A host route for each
 // server IP, pointed at the real gateway, is pinned before the /1 routes go in.
+//
+// WHY THE ADDRESS STEP IS NOT JUST ONE netsh CALL
+// -----------------------------------------------
+// It used to be `netsh interface ip set address`, by ifIndex and then by name.
+// On a number of Windows 10 machines both failed, and the user was shown
+// nothing but an echo of our own command line. Three separate things were
+// going on:
+//
+//   * netsh writes its errors to STDOUT, while execFile's err.message is only
+//     "Command failed: <argv>". Preferring err.message over stdout threw the
+//     actual reason away. detailOf() now picks the text that says something.
+//   * `set address ... static` goes through the DHCP client to turn DHCP off on
+//     the interface. With the "DHCP Client" service disabled -- common on
+//     "debloated" Windows 10 installs -- it refuses outright. New-NetIPAddress
+//     talks to the IP stack directly and does not care, so it goes first and
+//     netsh is the fallback.
+//   * A Wintun adapter that has just appeared is not always ready to take an
+//     address yet, and netsh sometimes reports failure for an address it did
+//     in fact apply. So success is judged by asking the stack whether the
+//     address is there, and the whole sequence is retried a few times before
+//     giving up.
 const { execFile } = require('child_process');
 const net = require('net');
 const dns = require('dns');
 
 const ADAPTER_WAIT_MS = 15000;
 const ADAPTER_POLL_MS = 250;
+const ADDRESS_ATTEMPTS = 3;
+const ADDRESS_RETRY_MS = 1000;
 
 function run(file, args, { timeoutMs = 20000 } = {}) {
   return new Promise((resolve) => {
@@ -52,62 +75,60 @@ function run(file, args, { timeoutMs = 20000 } = {}) {
   });
 }
 
+// The text worth showing a user from a failed command. netsh reports its
+// failures on stdout, and when stderr is empty `err` is execFile's
+// "Command failed: <argv>", which only repeats what we ran -- so that loses to
+// real output, never the other way round.
+function detailOf(r) {
+  if (!r) return '';
+  const err = String(r.err || '').trim();
+  const out = String(r.out || '').trim();
+  const text = (err && !/^Command failed:/i.test(err)) ? err : (out || err);
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 // PowerShell is used for the queries that have no reasonable netsh equivalent
 // (interface index lookup, best-route discovery). Output is JSON so nothing
 // depends on locale-specific table formatting -- `route print` and `netsh`
 // output are translated on non-English Windows and cannot be parsed safely.
-async function ps(script) {
-  const r = await run('powershell.exe', [
+function makeShell(exec) {
+  const ps = (script) => exec('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script,
   ]);
-  return r;
+  const psJson = async (script) => {
+    const r = await ps(`$ErrorActionPreference='Stop'; ${script} | ConvertTo-Json -Compress -Depth 4`);
+    if (!r.ok) return null;
+    const text = r.out.trim();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return null;
+    }
+  };
+  return { ps, psJson };
 }
 
-async function psJson(script) {
-  const r = await ps(`$ErrorActionPreference='Stop'; ${script} | ConvertTo-Json -Compress -Depth 4`);
-  if (!r.ok) return null;
-  const text = r.out.trim();
-  if (!text) return null;
-  try {
-    const parsed = JSON.parse(text);
-    return parsed;
-  } catch {
-    return null;
-  }
+const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Both arrive here already checked (an integer index, a literal IPv4 address,
+// a numeric prefix), which is what makes interpolating them into a script safe.
+// The failure is written to stdout as the bare exception message: PowerShell's
+// own error rendering on stderr is several lines of position markers that would
+// bury it.
+function assignAddressScript(ifIndex, address, prefixLength) {
+  return "$ErrorActionPreference='Stop'; try { "
+    + `$i=${ifIndex}; `
+    + '$have=@(Get-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction SilentlyContinue); '
+    + `if (-not ($have | Where-Object { $_.IPAddress -eq '${address}' -and $_.PrefixLength -eq ${prefixLength} })) { `
+    + 'Set-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -Dhcp Disabled -ErrorAction SilentlyContinue; '
+    + '$have | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue; '
+    + `New-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -IPAddress '${address}' -PrefixLength ${prefixLength} | Out-Null `
+    + "}; 'ok' } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Wait for the Wintun adapter xray creates to show up, and return its
- * ifIndex. Creation is asynchronous with respect to xray reporting "started",
- * so this has to poll rather than assume.
- */
-async function waitForAdapter(name, timeoutMs = ADAPTER_WAIT_MS) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const info = await psJson(
-      `Get-NetAdapter -Name '${name.replace(/'/g, "''")}' -ErrorAction SilentlyContinue `
-      + '| Select-Object -First 1 ifIndex, Name, Status'
-    );
-    if (info && info.ifIndex) return info;
-    if (Date.now() > deadline) return null;
-    await sleep(ADAPTER_POLL_MS);
-  }
-}
-
-/**
- * The route the machine uses to reach the internet right now, captured BEFORE
- * our own routes go in. Needed to pin the server host-route to the real path.
- */
-async function currentDefaultRoute() {
-  const r = await psJson(
-    'Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue '
-    + '| Sort-Object -Property RouteMetric, ifMetric '
-    + '| Select-Object -First 1 ifIndex, NextHop, RouteMetric'
-  );
-  if (!r || !r.ifIndex) return null;
-  return { ifIndex: r.ifIndex, nextHop: r.NextHop };
+function hasAddressScript(ifIndex, address) {
+  return `@(Get-NetIPAddress -InterfaceIndex ${ifIndex} -AddressFamily IPv4 -IPAddress '${address}' -ErrorAction SilentlyContinue).Count`;
 }
 
 // Resolve the server address to every IP we might dial, so each can be pinned
@@ -126,9 +147,122 @@ async function resolveServerIps(address) {
 }
 
 class TunNetwork {
-  constructor({ log = () => {} } = {}) {
+  /**
+   * @param {object}   [opts]
+   * @param {Function} [opts.log]
+   * @param {Function} [opts.exec]   (file, args) -> {ok, code, out, err}; the real
+   *                                 one spawns, tests pass a fake
+   * @param {Function} [opts.sleep]  ms -> Promise
+   */
+  constructor({ log = () => {}, exec = run, sleep = defaultSleep } = {}) {
     this.log = log;
+    this.exec = exec;
+    this.sleep = sleep;
+    const { ps, psJson } = makeShell(exec);
+    this.ps = ps;
+    this.psJson = psJson;
     this.applied = null; // { adapterName, ifIndex, serverIps, gatewayIfIndex, gatewayNextHop }
+  }
+
+  /**
+   * Wait for the Wintun adapter xray creates to show up, and return its
+   * ifIndex. Creation is asynchronous with respect to xray reporting "started",
+   * so this has to poll rather than assume.
+   */
+  async waitForAdapter(name, timeoutMs = ADAPTER_WAIT_MS) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const info = await this.psJson(
+        `Get-NetAdapter -Name '${name.replace(/'/g, "''")}' -ErrorAction SilentlyContinue `
+        + '| Select-Object -First 1 ifIndex, Name, Status'
+      );
+      if (info && Number.isInteger(info.ifIndex) && info.ifIndex > 0) return info;
+      if (Date.now() > deadline) return null;
+      await this.sleep(ADAPTER_POLL_MS);
+    }
+  }
+
+  /**
+   * The route the machine uses to reach the internet right now, captured BEFORE
+   * our own routes go in. Needed to pin the server host-route to the real path.
+   */
+  async currentDefaultRoute() {
+    const r = await this.psJson(
+      'Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue '
+      + '| Sort-Object -Property RouteMetric, ifMetric '
+      + '| Select-Object -First 1 ifIndex, NextHop, RouteMetric'
+    );
+    if (!r || !r.ifIndex) return null;
+    return { ifIndex: r.ifIndex, nextHop: r.NextHop };
+  }
+
+  async hasAddress(ifIndex, address) {
+    const r = await this.ps(hasAddressScript(ifIndex, address));
+    return r.ok && parseInt(String(r.out).trim(), 10) > 0;
+  }
+
+  /**
+   * Put `address/prefixLength` on the tunnel adapter, by whichever mechanism
+   * this Windows accepts (see the header for why there are three). Returns the
+   * interface identifier netsh should use from here on, or throws with the most
+   * informative failure text collected.
+   */
+  async assignAddress({ ifIndex, adapterName, address, prefixLength }) {
+    const mask = maskFromPrefix(prefixLength);
+    const strategies = [
+      {
+        label: 'New-NetIPAddress',
+        iface: String(ifIndex),
+        run: () => this.ps(assignAddressScript(ifIndex, address, prefixLength)),
+      },
+      {
+        label: 'netsh by index',
+        iface: String(ifIndex),
+        run: () => this.exec('netsh', ['interface', 'ip', 'set', 'address', `name=${ifIndex}`, 'static', address, mask]),
+      },
+      {
+        // Some Windows builds reject `name=<index>`; the literal name is then
+        // what DNS and teardown must use too, so both halves agree.
+        label: 'netsh by name',
+        iface: adapterName,
+        run: () => this.exec('netsh', ['interface', 'ip', 'set', 'address', `name=${adapterName}`, 'static', address, mask]),
+      },
+    ];
+
+    const failures = new Map();
+    for (let attempt = 1; attempt <= ADDRESS_ATTEMPTS; attempt++) {
+      for (const s of strategies) {
+        const r = await s.run();
+        if (r.ok) return s.iface;
+        // A non-zero exit is not proof of failure: check what the stack holds.
+        if (await this.hasAddress(ifIndex, address)) {
+          this.log(`[tun] ${s.label} reported failure but the address is in place`);
+          return s.iface;
+        }
+        const detail = detailOf(r);
+        if (detail) failures.set(s.label, detail);
+        this.log(`[tun] ${s.label} failed (attempt ${attempt}/${ADDRESS_ATTEMPTS}): ${detail}`);
+      }
+      if (attempt < ADDRESS_ATTEMPTS) await this.sleep(ADDRESS_RETRY_MS);
+    }
+    const summary = [...failures.values()].join(' / ').slice(0, 300) || 'خطای نامشخص';
+    throw new Error(`تنظیم آدرس روی آداپتور تانل ناموفق بود: ${summary}`);
+  }
+
+  // Best effort, like it always was: an adapter with no DNS of its own still
+  // works through the physical NIC's resolver, it just loses the hijack.
+  async setDns(ifIndex, ifaceName, dnsServers) {
+    const list = (Array.isArray(dnsServers) ? dnsServers : []).filter((ip) => net.isIP(ip));
+    if (!list.length) return;
+    const r = await this.ps(
+      `Set-DnsClientServerAddress -InterfaceIndex ${ifIndex} `
+      + `-ServerAddresses ${list.map((ip) => `'${ip}'`).join(',')} -ErrorAction Stop`
+    );
+    if (r.ok) return;
+    await this.exec('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${ifaceName}`, 'static', list[0], 'primary', 'validate=no']);
+    for (let i = 1; i < list.length; i++) {
+      await this.exec('netsh', ['interface', 'ip', 'add', 'dnsservers', `name=${ifaceName}`, list[i], `index=${i + 1}`, 'validate=no']);
+    }
   }
 
   get isApplied() {
@@ -152,7 +286,10 @@ class TunNetwork {
     serverAddress = null,
     metric = 1,
   }) {
-    const adapter = await waitForAdapter(adapterName);
+    if (!net.isIPv4(address) || !Number.isInteger(prefixLength) || prefixLength < 1 || prefixLength > 32) {
+      throw new Error('آدرس آداپتور تانل نامعتبر است.');
+    }
+    const adapter = await this.waitForAdapter(adapterName);
     if (!adapter) {
       throw new Error(
         `آداپتور تانل («${adapterName}») ساخته نشد. مطمئن شوید برنامه با دسترسی مدیر اجرا شده است.`
@@ -163,55 +300,39 @@ class TunNetwork {
 
     // Captured before we touch the table, so cleanup and pinning both refer to
     // the machine's real path to the internet.
-    const def = await currentDefaultRoute();
+    const def = await this.currentDefaultRoute();
     const serverIps = await resolveServerIps(serverAddress);
     this.log(`[tun] default via ${def ? def.nextHop + ' if' + def.ifIndex : 'unknown'}; server ips ${serverIps.join(',') || 'none'}`);
 
     // Record what we are about to do BEFORE doing it: a failure halfway through
     // still has to be fully undoable.
-    let ifaceName = String(ifIndex);
     this.applied = {
-      adapterName, ifIndex, ifaceName, serverIps,
+      adapterName, ifIndex, ifaceName: String(ifIndex), serverIps,
       gatewayIfIndex: def ? def.ifIndex : null,
       gatewayNextHop: def ? def.nextHop : null,
       dnsServers,
     };
 
     // 1. Address on the tunnel adapter.
-    let r = await run('netsh', [
-      'interface', 'ip', 'set', 'address',
-      `name=${ifIndex}`, 'static', address, maskFromPrefix(prefixLength),
-    ]);
-    if (!r.ok) {
-      // Some Windows builds reject `name=<index>`; fall back to the literal name
-      // and keep using it for DNS / teardown so both halves agree.
-      ifaceName = adapterName;
-      this.applied.ifaceName = ifaceName;
-      r = await run('netsh', [
-        'interface', 'ip', 'set', 'address',
-        `name=${adapterName}`, 'static', address, maskFromPrefix(prefixLength),
-      ]);
-    }
-    if (!r.ok) {
+    let ifaceName;
+    try {
+      ifaceName = await this.assignAddress({ ifIndex, adapterName, address, prefixLength });
+    } catch (e) {
       await this.teardown();
-      throw new Error(`تنظیم آدرس روی آداپتور تانل ناموفق بود: ${(r.err || r.out).trim().slice(0, 200)}`);
+      throw e;
     }
+    this.applied.ifaceName = ifaceName;
 
     // 2. DNS on the tunnel adapter. Queries are hijacked by xray's routing
     //    (port 53 -> dns outbound) so these addresses never have to be
     //    reachable as such -- they only have to be what Windows hands to apps.
-    if (Array.isArray(dnsServers) && dnsServers.length > 0) {
-      await run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${ifaceName}`, 'static', dnsServers[0], 'primary', 'validate=no']);
-      for (let i = 1; i < dnsServers.length; i++) {
-        await run('netsh', ['interface', 'ip', 'add', 'dnsservers', `name=${ifaceName}`, dnsServers[i], `index=${i + 1}`, 'validate=no']);
-      }
-    }
+    await this.setDns(ifIndex, ifaceName, dnsServers);
 
     // 3. Pin the proxy server outside the tunnel. Without this the outbound
     //    connection to the server is itself captured -> immediate loop.
     if (def && def.nextHop && def.nextHop !== '0.0.0.0') {
       for (const ip of serverIps) {
-        await run('route', ['add', ip, 'mask', '255.255.255.255', def.nextHop, 'metric', '1', 'if', String(def.ifIndex)]);
+        await this.exec('route', ['add', ip, 'mask', '255.255.255.255', def.nextHop, 'metric', '1', 'if', String(def.ifIndex)]);
       }
     } else if (serverIps.length) {
       this.log('[tun] no usable default gateway found; server pin-routes skipped');
@@ -220,15 +341,15 @@ class TunNetwork {
     // 4. The two halves of the address space. More specific than 0.0.0.0/0, so
     //    they take precedence without disturbing it.
     for (const [dest, mask] of [['0.0.0.0', '128.0.0.0'], ['128.0.0.0', '128.0.0.0']]) {
-      const rr = await run('route', ['add', dest, 'mask', mask, gateway, 'metric', String(metric), 'if', String(ifIndex)]);
+      const rr = await this.exec('route', ['add', dest, 'mask', mask, gateway, 'metric', String(metric), 'if', String(ifIndex)]);
       if (!rr.ok) {
         await this.teardown();
-        throw new Error(`افزودن مسیر تانل ناموفق بود: ${(rr.err || rr.out).trim().slice(0, 200)}`);
+        throw new Error(`افزودن مسیر تانل ناموفق بود: ${detailOf(rr).slice(0, 200)}`);
       }
     }
 
     // 5. Flush the resolver so nothing keeps answering from a pre-tunnel cache.
-    await run('ipconfig', ['/flushdns']);
+    await this.exec('ipconfig', ['/flushdns']);
 
     this.log('[tun] routes installed');
     return { ifIndex, serverIps };
@@ -246,15 +367,18 @@ class TunNetwork {
     if (!state) return;
 
     for (const [dest, mask] of [['0.0.0.0', '128.0.0.0'], ['128.0.0.0', '128.0.0.0']]) {
-      await run('route', ['delete', dest, 'mask', mask]);
+      await this.exec('route', ['delete', dest, 'mask', mask]);
     }
     for (const ip of state.serverIps || []) {
-      await run('route', ['delete', ip, 'mask', '255.255.255.255']);
+      await this.exec('route', ['delete', ip, 'mask', '255.255.255.255']);
     }
-    if (state.ifaceName || state.ifIndex) {
-      await run('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${state.ifaceName || state.ifIndex}`, 'dhcp']);
+    if (state.ifIndex) {
+      const r = await this.ps(`Set-DnsClientServerAddress -InterfaceIndex ${state.ifIndex} -ResetServerAddresses -ErrorAction Stop`);
+      if (!r.ok) {
+        await this.exec('netsh', ['interface', 'ip', 'set', 'dnsservers', `name=${state.ifaceName || state.ifIndex}`, 'dhcp']);
+      }
     }
-    await run('ipconfig', ['/flushdns']);
+    await this.exec('ipconfig', ['/flushdns']);
     this.log('[tun] routes removed');
   }
 
@@ -264,7 +388,8 @@ class TunNetwork {
    * anything else is never touched. Runs at startup, like the system-proxy
    * reconcile, because a stranded /1 pair means no internet at all.
    */
-  static async reconcileStale(gateway = '10.90.90.1') {
+  static async reconcileStale(gateway = '10.90.90.1', exec = run) {
+    const { ps, psJson } = makeShell(exec);
     const rows = await psJson(
       'Get-NetRoute -ErrorAction SilentlyContinue '
       + `| Where-Object { $_.NextHop -eq '${gateway}' } `
@@ -291,4 +416,4 @@ function maskFromPrefix(prefix) {
   return [bits >>> 24, (bits >>> 16) & 255, (bits >>> 8) & 255, bits & 255].join('.');
 }
 
-module.exports = { TunNetwork, maskFromPrefix };
+module.exports = { TunNetwork, maskFromPrefix, detailOf };
