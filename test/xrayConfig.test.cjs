@@ -50,8 +50,7 @@ test('an IP-literal server needs no pinned resolver', () => {
 });
 
 test('tunnel mode keeps withholding AAAA answers', () => {
-  // Only 0.0.0.0/1 and 128.0.0.0/1 are captured, so any IPv6 an app obtained
-  // would leave the machine outside the tunnel.
+  // Many servers have no IPv6; IPv4 works through every one of them.
   const config = buildXrayConfig(profile, { mode: 'tun', dnsServers: ['9.9.9.9'] });
   assert.equal(config.dns.queryStrategy, 'UseIPv4');
 });

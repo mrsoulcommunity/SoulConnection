@@ -33,6 +33,19 @@
 // the proxy server -- that would be a routing loop. A host route for each
 // server IP, pointed at the real gateway, is pinned before the /1 routes go in.
 //
+// IPv6 IS CAPTURED THE SAME WAY
+// -----------------------------
+// ::/1 and 8000::/1, on an address of our own. Without them everything that has
+// an IPv6 address left the machine around the tunnel, so on a line with IPv6
+// Gemini saw Iran and "what is my IP" showed the old address while the app said
+// "connected". Captured and not blocked in the firewall, for three reasons:
+// the routes live on the adapter and vanish with it, so a crash leaves nothing
+// behind; sniffing recovers the site's name, so a site reached over IPv6 also
+// works through a server that has none; and a private (fd00::/8) source address
+// makes Windows prefer IPv4 for a name that has both. A machine that refuses
+// the routes and yet has IPv6 is told so (`v6Leaks`), not refused: its IPv4
+// is in the tunnel.
+//
 // WHY THE ADDRESS STEP IS NOT JUST ONE netsh CALL
 // -----------------------------------------------
 // It used to be `netsh interface ip set address`, by ifIndex and then by name.
@@ -69,6 +82,8 @@ const { execFile } = require('child_process');
 const net = require('net');
 const dns = require('dns');
 const os = require('os');
+
+const ADDRESS_V6 = 'fd5c:90:90::2';
 
 const ADAPTER_WAIT_MS = 15000;
 const ADAPTER_POLL_MS = 250;
@@ -134,20 +149,34 @@ function assignAddressScript(ifIndex, address, prefixLength) {
     + `$i=${ifIndex}; `
     + '$have=@(Get-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction SilentlyContinue); '
     + `if (-not ($have | Where-Object { $_.IPAddress -eq '${address}' -and $_.PrefixLength -eq ${prefixLength} })) { `
-    + 'Set-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -Dhcp Disabled -ErrorAction SilentlyContinue; '
+    // No duplicate check on an adapter with nobody else on it: until it ends (up
+    // to three seconds) the address cannot be used, though we say "connected".
+    + 'Set-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -Dhcp Disabled -DadTransmits 0 -ErrorAction SilentlyContinue; '
     + '$have | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue; '
     + `New-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -IPAddress '${address}' -PrefixLength ${prefixLength} | Out-Null `
     + "}; 'ok' } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
 }
 
-// Leaves a route that is already there alone. Exit 0 means every `capture`
-// route is in place; a refused `pins` route is a line of output.
+// Leaves a route that is already there alone.
+const ensure = (r) => `if (-not (Get-NetRoute -DestinationPrefix '${r.prefix}' -InterfaceIndex ${r.ifIndex} -ErrorAction SilentlyContinue)) { `
+  + `New-NetRoute -DestinationPrefix '${r.prefix}' -InterfaceIndex ${r.ifIndex} -NextHop '${r.nextHop}' -RouteMetric ${r.metric} -PolicyStore ActiveStore | Out-Null }; `;
+
+// Exit 0 means every `capture` route is in place; a refused `pins` route is a
+// line of output.
 function ensureRoutesScript({ pins, capture }) {
-  const ensure = (r) => `if (-not (Get-NetRoute -DestinationPrefix '${r.prefix}' -InterfaceIndex ${r.ifIndex} -ErrorAction SilentlyContinue)) { `
-    + `New-NetRoute -DestinationPrefix '${r.prefix}' -InterfaceIndex ${r.ifIndex} -NextHop '${r.nextHop}' -RouteMetric ${r.metric} -PolicyStore ActiveStore | Out-Null }; `;
   return "$ErrorActionPreference='Stop'; "
     + pins.map((r) => `try { ${ensure(r)}} catch { [Console]::Out.WriteLine('${r.prefix}: ' + $_.Exception.Message) }; `).join('')
     + `try { ${capture.map(ensure).join('')}} catch { [Console]::Out.Write($_.Exception.Message); exit 1 }`;
+}
+
+// A failure counts (exit 1) only on a machine that has an IPv6 way out.
+function captureV6Script(ifIndex, metric) {
+  return "$ErrorActionPreference='Stop'; try { "
+    + `Set-NetIPInterface -InterfaceIndex ${ifIndex} -AddressFamily IPv6 -DadTransmits 0 -ErrorAction SilentlyContinue; `
+    + `if (-not (Get-NetIPAddress -InterfaceIndex ${ifIndex} -IPAddress '${ADDRESS_V6}' -ErrorAction SilentlyContinue)) { `
+    + `New-NetIPAddress -InterfaceIndex ${ifIndex} -AddressFamily IPv6 -IPAddress '${ADDRESS_V6}' -PrefixLength 64 -PolicyStore ActiveStore | Out-Null }; `
+    + ['::/1', '8000::/1'].map((prefix) => ensure({ prefix, ifIndex, nextHop: '::', metric })).join('')
+    + "} catch { [Console]::Out.Write($_.Exception.Message); if (Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue) { exit 1 } }";
 }
 
 function hasAddressScript(ifIndex, address) {
@@ -344,6 +373,7 @@ class TunNetwork {
       adapterName, ifIndex, ifaceName: String(ifIndex), serverIps,
       gatewayIfIndex: def ? def.ifIndex : null,
       gatewayNextHop: def ? def.nextHop : null,
+      gateway,
       dnsServers,
     };
 
@@ -368,6 +398,8 @@ class TunNetwork {
     if (def && def.nextHop && def.nextHop !== '0.0.0.0') {
       for (const ip of serverIps) {
         pins.push({ prefix: `${ip}/32`, nextHop: def.nextHop, ifIndex: def.ifIndex, metric: 1 });
+        // One left by a crashed run may lead to the router of another network.
+        await this.exec('route', ['delete', ip, 'mask', '255.255.255.255']);
         await this.exec('route', ['add', ip, 'mask', '255.255.255.255', def.nextHop, 'metric', '1', 'if', String(def.ifIndex)]);
       }
     } else if (serverIps.length) {
@@ -389,11 +421,15 @@ class TunNetwork {
     }
     if (rr.out.trim()) this.log(`[tun] server route refused: ${rr.out.trim()}`);
 
-    // 5. Flush the resolver so nothing keeps answering from a pre-tunnel cache.
+    // 5. The same for IPv6.
+    const v6 = await this.ps(captureV6Script(ifIndex, metric));
+    if (detailOf(v6)) this.log(`[tun] IPv6 not captured: ${detailOf(v6)}`);
+
+    // 6. Flush the resolver so nothing keeps answering from a pre-tunnel cache.
     await this.exec('ipconfig', ['/flushdns']);
 
     this.log('[tun] routes installed');
-    return { ifIndex, serverIps };
+    return { ifIndex, serverIps, v6Leaks: !v6.ok };
   }
 
   /**
@@ -407,8 +443,9 @@ class TunNetwork {
     this.applied = null;
     if (!state) return;
 
+    // By gateway: another VPN may have the same pair of its own.
     for (const [dest, mask] of [['0.0.0.0', '128.0.0.0'], ['128.0.0.0', '128.0.0.0']]) {
-      await this.exec('route', ['delete', dest, 'mask', mask]);
+      await this.exec('route', ['delete', dest, 'mask', mask, state.gateway]);
     }
     for (const ip of state.serverIps || []) {
       await this.exec('route', ['delete', ip, 'mask', '255.255.255.255']);

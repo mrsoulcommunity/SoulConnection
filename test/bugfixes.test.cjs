@@ -156,7 +156,7 @@ test('Tunnel.open rejects if xray exited during setup steps after xray.start()',
   xray.start = async () => {};
   xray.stop = async () => {};
   const tunNetwork = {
-    apply: async () => { xray.emit('exit', 1); },
+    apply: async () => { xray.emit('exit', 1); return {}; },
     currentDefaultRoute: async () => null,
     teardown: async () => {},
   };

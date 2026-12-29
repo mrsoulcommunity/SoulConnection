@@ -7,7 +7,7 @@ const assert = require('node:assert');
 const { EventEmitter } = require('events');
 const { Tunnel } = require('../electron/vpn/tunnel.cjs');
 
-function makeFakes({ dispatcherFails = false, tunFails = false } = {}) {
+function makeFakes({ dispatcherFails = false, tunFails = false, v6Leaks } = {}) {
   const calls = [];
   const xray = new EventEmitter();
   xray.running = false;
@@ -25,6 +25,7 @@ function makeFakes({ dispatcherFails = false, tunFails = false } = {}) {
       calls.push('tun.apply');
       if (tunFails) throw new Error('netsh refused');
       tunNetwork.applied = opts;
+      return { v6Leaks: !!v6Leaks };
     },
     teardown: async () => { calls.push('tun.teardown'); tunNetwork.applied = null; },
   };
@@ -123,6 +124,17 @@ test('tunnel mode configures the adapter and pins the server address', async () 
   assert.deepEqual(fakes.calls, ['xray.start', 'tun.apply']);
   assert.equal(fakes.tunNetwork.applied.serverAddress, 'example.com');
   assert.equal(fakes.tunNetwork.applied.adapterName, 'soulconnection-tun');
+});
+
+test('IPv6 that Windows would not put in the tunnel is said, not hidden', async () => {
+  for (const v6Leaks of [false, true]) {
+    const tunnel = makeTunnel(makeFakes({ v6Leaks }));
+    const notices = [];
+    tunnel.on('notice', (n) => notices.push(n.body));
+    await tunnel.open({ profile, mode: 'tun', settings, ports, routing: plainRouting });
+    assert.ok(tunnel.active, 'IPv4 is in the tunnel either way');
+    assert.equal(notices.filter((b) => /IPv6/.test(b)).length, v6Leaks ? 1 : 0);
+  }
 });
 
 test('a failure after the routes go in leaves nothing behind', async () => {

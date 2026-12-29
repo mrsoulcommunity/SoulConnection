@@ -24,6 +24,10 @@ function makeExec(behave = {}) {
         calls.push('ps:adapter');
         return ok(JSON.stringify({ ifIndex: IF_INDEX, Name: ADAPTER, Status: 'Up' }));
       }
+      if (script.includes("'::/1'")) {
+        calls.push('ps:captureV6');
+        return behave.captureV6 ? behave.captureV6(script) : ok();
+      }
       if (script.includes('New-NetRoute')) {
         calls.push('ps:ensureRoutes');
         return behave.ensureRoutes ? behave.ensureRoutes(script) : ok();
@@ -186,4 +190,35 @@ test('the server route is checked too, but a refusal does not end the connection
   assert.ok(script.indexOf('203.0.113.5/32') < script.indexOf('0.0.0.0/1'), 'pinned before anything is captured');
   assert.ok(logged.some((m) => /server route refused.*203\.0\.113\.5/.test(m)));
   assert.ok(tun.isApplied);
+});
+
+test('IPv6 goes into the tunnel as well, and a leak is reported but not fatal', async () => {
+  let script = '';
+  const f = makeExec({ captureV6: (s) => { script = s; return f.ok(); } });
+  assert.equal((await makeTun(f.exec).apply(APPLY)).v6Leaks, false);
+  for (const prefix of ['::/1', '8000::/1']) {
+    assert.ok(script.includes(`New-NetRoute -DestinationPrefix '${prefix}' -InterfaceIndex ${IF_INDEX} -NextHop '::'`), prefix);
+  }
+  // A private source address, so Windows prefers IPv4 for a name that has both.
+  assert.match(script, /New-NetIPAddress .*-IPAddress 'fd/);
+
+  const g = makeExec({ captureV6: () => g.fail('Element not found.') });
+  const tun = makeTun(g.exec);
+  assert.equal((await tun.apply(APPLY)).v6Leaks, true);
+  assert.ok(tun.isApplied);
+});
+
+test('only our own routes are removed', async () => {
+  const deleted = [];
+  const f = makeExec();
+  const tun = makeTun(async (file, args) => {
+    if (file === 'route' && args[0] === 'delete') deleted.push(args.slice(1).join(' '));
+    return f.exec(file, args);
+  });
+  await tun.apply(APPLY);
+  deleted.length = 0;
+  await tun.teardown();
+  assert.deepEqual(deleted, [
+    '0.0.0.0 mask 128.0.0.0 10.90.90.1', '128.0.0.0 mask 128.0.0.0 10.90.90.1', '203.0.113.5 mask 255.255.255.255',
+  ]);
 });

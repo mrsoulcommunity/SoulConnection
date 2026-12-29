@@ -363,8 +363,9 @@ function assemble(profile, opts, inbounds) {
     // The `dns` outbound removes that dependency: it intercepts those queries
     // and re-issues them through xray's own resolver over DoH, which is
     // ordinary TCP and rides any transport. Apps still think they are talking
-    // to 1.1.1.1 over UDP.
-    outbounds.push({ protocol: 'dns', tag: 'dns-out', settings: { nonIPQuery: 'drop' } });
+    // to 1.1.1.1 over UDP. Only A and AAAA can be re-issued; other types are
+    // refused, because a query that is dropped costs the asker its timeout.
+    outbounds.push({ protocol: 'dns', tag: 'dns-out', settings: { nonIPQuery: 'reject' } });
 
     // Whatever the user configured for the adapter, re-issued over DoH so the
     // queries ride TCP through the tunnel rather than depending on the server
@@ -384,8 +385,8 @@ function assemble(profile, opts, inbounds) {
     }
     config.dns = {
       servers,
-      // AAAA answers are withheld: only 0.0.0.0/1 and 128.0.0.0/1 are captured,
-      // so any IPv6 an app obtained would leave the machine outside the tunnel.
+      // AAAA answers are withheld: IPv6 is captured too (tunNetwork.cjs), but
+      // many servers have none, and IPv4 works through every one of them.
       queryStrategy: 'UseIPv4',
       disableCache: false,
     };

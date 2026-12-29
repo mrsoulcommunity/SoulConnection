@@ -162,7 +162,7 @@ class Tunnel extends EventEmitter {
       // Tunnel mode: xray has created the Wintun adapter, but Windows will not
       // send it a single packet until it has an address and routes.
       if (mode === 'tun') {
-        await this.tunNetwork.apply({
+        const { v6Leaks } = await this.tunNetwork.apply({
           adapterName: this.tunConfig.name,
           address: this.tunConfig.address,
           prefixLength: this.tunConfig.prefixLength,
@@ -171,6 +171,12 @@ class Tunnel extends EventEmitter {
           serverAddress: profile.address,
           defaultRoute,
         });
+        if (v6Leaks) {
+          this.emit('notice', {
+            title: 'بخشی از اینترنت از تانل رد نمی‌شود',
+            body: 'ویندوز اجازه نداد IPv6 از تانل رد شود، پس بعضی سایت‌ها بدون VPN باز می‌شوند. IPv6 را در تنظیمات کارت شبکه‌ی ویندوز خاموش کن.',
+          });
+        }
       }
 
       this.xray.off('exit', onEarlyExit);
