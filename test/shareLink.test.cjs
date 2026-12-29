@@ -9,7 +9,7 @@ const path = require('node:path');
 const tls = require('node:tls');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { parseLink } = require('../electron/lib/parsers.cjs');
+const { parseLink, parseMany } = require('../electron/lib/parsers.cjs');
 const { buildXrayConfig } = require('../electron/lib/xrayConfig.cjs');
 const { pinCertificate } = require('../electron/lib/certPin.cjs');
 
@@ -62,4 +62,13 @@ test('the pin is the hash of the certificate the server really shows', { skip: !
     await new Promise((r) => server.close(r));
     assert.ok((await pinCertificate(p)).pinnedCert, 'remembered while the server cannot be asked');
   } finally { server.close(); }
+});
+
+test('a server keeps its whole name, however the links are separated', () => {
+  const at = (name) => `vless://${ID}@192.0.2.1:443?type=tcp#${name}`;
+  const names = (text) => parseMany(text).map((p) => p.name);
+  assert.deepEqual(names(`${at('Germany | Tunnel')}\r\n${at('آلمان ۲ | تانل')}\n`), ['Germany | Tunnel', 'آلمان ۲ | تانل']);
+  assert.deepEqual(names(Buffer.from(`${at('England | Tunnel')}\n${at('US%20One')}`).toString('base64')), ['England | Tunnel', 'US One']);
+  assert.deepEqual(names(`${at('A')} ${at('B b')}${at('C')}`), ['A', 'B b', 'C']);
+  assert.deepEqual(names(`look: vless://${ID}@192.0.2.1:443 and that is all`).length, 1);
 });

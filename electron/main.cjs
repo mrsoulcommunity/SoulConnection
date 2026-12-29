@@ -1066,8 +1066,11 @@ async function refreshSubscription(subId) {
   // and lifetime usage counters along with it.
   const refreshed = parsed.map((fresh) => {
     fresh.subId = subId;
-    const prev = previousByLink.get(fresh.link);
+    // The second try is for a server saved before 1.5.3, whose link ended at
+    // the first space in its name.
+    const prev = previousByLink.get(fresh.link) || previousByLink.get(fresh.link.split(' ')[0]);
     if (!prev) return fresh;
+    previousByLink.delete(prev.link); // one id, one server
     return {
       ...fresh,
       id: prev.id,

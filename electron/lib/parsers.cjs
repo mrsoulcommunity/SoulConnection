@@ -223,7 +223,10 @@ function parseLink(link) {
 // Boundary-aware multi-config scanner. A config's URL runs until whichever
 // comes first: another recognized protocol prefix starting right there (so
 // configs pasted back-to-back with zero separator still split correctly --
-// e.g. "...#Avmess://..."), whitespace, or end of string. No word-boundary
+// e.g. "...#Avmess://..."), whitespace, or end of string. The name after "#"
+// is the exception to the whitespace: many panels write "#Germany | Tunnel" as
+// it is, and it used to arrive as "Germany"; it runs to the end of the line.
+// No word-boundary
 // guard on the prefix itself: a config's fragment/remark can end in any
 // character, including a letter, right before the next protocol starts, so
 // requiring a non-alphanumeric lookbehind would break exactly the
@@ -232,7 +235,9 @@ function parseLink(link) {
 // as a valid config below and gets silently dropped like any other garbage.
 const CONFIG_PROTOCOLS = 'vmess|vless|trojan|ss';
 const CONFIG_PREFIX = `(?:${CONFIG_PROTOCOLS}):\\/\\/`;
-const CONFIG_SCAN_RE = new RegExp(`${CONFIG_PREFIX}[^\\s]*?(?=${CONFIG_PREFIX}|\\s|$)`, 'gi');
+const CONFIG_SCAN_RE = new RegExp(
+  `${CONFIG_PREFIX}[^\\s#]*?(?=${CONFIG_PREFIX}|[\\s#]|$)(?:#[^\\r\\n]*?(?=${CONFIG_PREFIX}|[\\r\\n]|$))?`, 'gi'
+);
 
 // Trims trailing punctuation a paste source (chat apps, numbered lists,
 // sentences describing the config) commonly tacks onto the end of a link
@@ -277,7 +282,7 @@ function stripTrailingJunk(link) {
 function extractConfigLinks(text) {
   const raw = String(text || '');
   const matches = raw.match(CONFIG_SCAN_RE) || [];
-  return matches.map(stripTrailingJunk).filter(Boolean);
+  return matches.map((m) => stripTrailingJunk(m.trim())).filter(Boolean);
 }
 
 // Parse a block of text: one or many share links in any arrangement --
