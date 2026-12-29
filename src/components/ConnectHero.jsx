@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import Icon from './Icon.jsx';
+import * as telemetry from '../telemetryStore.js';
 
 // The hero knows exactly two things: which `phase` the connection is in, and
 // what it would be connecting to (`target`).
@@ -31,6 +32,11 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
   // Anything that isn't a settled state is a state the button can't act on.
   const busy = phase !== 'disconnected' && phase !== 'connected';
   const modeLocked = phase !== 'disconnected';
+  // The tunnel is up on this side but the last request through it got no
+  // answer. A yes/no snapshot, so the hero only repaints when that changes.
+  const noAnswer = useSyncExternalStore(telemetry.subscribe, () => telemetry.getSnapshot().latencyMs < 0)
+    && phase === 'connected';
+  const status = noAnswer ? 'وصل شدی، ولی این سرور جواب نمی‌دهد' : STATUS_TEXT[phase];
 
   return (
     <section className={`stage ${phase}`}>
@@ -53,13 +59,13 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
       {/* A live region: connecting and disconnecting are the two things on this
           screen a screen-reader user most needs told, and they happen without
           any focus change to announce them. */}
-      {/* The caption is keyed on the phase so React replaces the element rather
+      {/* The caption is keyed on its text so React replaces the element rather
           than editing its text: a text swap is the one change CSS cannot
           transition, and it was the only hard cut left in the connect
           sequence. `.stage-status-text` replays its entrance on each new key. */}
       <div className="stage-status" role="status" aria-live="polite">
         <span className={`status-dot ${phase}`} />
-        <span key={phase} className="stage-status-text">{STATUS_TEXT[phase]}</span>
+        <span key={status} className="stage-status-text">{status}</span>
       </div>
 
       {/* `target` is what pressing the button would actually connect to, which
@@ -108,12 +114,12 @@ function ConnectHero({ phase, connectionMode, target, onToggle, onSetMode }) {
         </button>
       </div>
       <div className="mode-hint">
-        {modeLocked ? 'برای تغییر حالت، اول اتصال را قطع کن' : ''}
+        {noAnswer ? 'سرور دیگری را از فهرست انتخاب کن' : modeLocked ? 'برای تغییر حالت، اول اتصال را قطع کن' : ''}
       </div>
     </section>
   );
 }
 
-// Doesn't depend on `pings`/`traffic` -- memoized so App's 1s traffic-poll
+// Doesn't depend on `pings`/`traffic` numbers -- memoized so App's 1s traffic-poll
 // re-render and ping-all bursts don't repaint this whole animated hero.
 export default React.memo(ConnectHero);

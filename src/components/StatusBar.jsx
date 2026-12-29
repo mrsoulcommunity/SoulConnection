@@ -91,7 +91,7 @@ function StatusBar({
 
       <div className="rail-seg">
         <span className="rail-label">پینگ</span>
-        <span className={`rail-value mono tone-${toneForMs(ping)} ${ping == null && !connected ? 'is-empty' : ''}`}>{pingText}</span>
+        <span className={`rail-value ${ping < 0 ? '' : 'mono'} tone-${toneForMs(ping)} ${ping == null && !connected ? 'is-empty' : ''}`}>{pingText}</span>
       </div>
 
       <div className="rail-seg">

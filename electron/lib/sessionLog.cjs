@@ -61,7 +61,8 @@ function normalizeSession(raw) {
     uplink: num(raw.uplink),
     downlink: num(raw.downlink),
     mode: raw.mode === 'tun' ? 'tun' : 'proxy',
-    reason: REASONS.has(raw.reason) ? raw.reason : 'unknown',
+    // 'shutdown' is what the core calls quitting the app.
+    reason: raw.reason === 'shutdown' ? 'quit' : REASONS.has(raw.reason) ? raw.reason : 'unknown',
   };
 }
 

@@ -73,6 +73,7 @@ test('an unknown mode or reason falls back rather than being stored as typed', (
   const entry = normalizeSession({ ...session(), mode: 'magic', reason: 'because' });
   assert.equal(entry.mode, 'proxy');
   assert.equal(entry.reason, 'unknown');
+  assert.equal(normalizeSession({ ...session(), reason: 'shutdown' }).reason, 'quit');
 });
 
 test('a nameless session gets a label rather than an empty row', () => {
