@@ -33,8 +33,14 @@ const wininet = () => ps("try { ([string](Invoke-WebRequest http://example.com/ 
 const myIp = async () => (await curl('https://checkip.amazonaws.com')).text;
 
 const consoleErrors = [];
+let lastWords = ''; // of the program, for when it leaves on its own
 async function open() {
-  const app = await electron.launch({ executablePath: exe, timeout: 60000 });
+  const app = await electron.launch({ executablePath: exe, timeout: 60000, env: { ...process.env, SC_DEBUG: '1' } });
+  const said = [];
+  for (const out of [app.process().stdout, app.process().stderr]) out.on('data', (d) => said.push(String(d)));
+  app.process().on('exit', (code, signal) => {
+    lastWords = `exit ${code} ${signal || ''}\n${said.join('').split('\n').slice(-15).map((l) => `      ${plain(l)}`).join('\n')}`;
+  });
   const page = await app.firstWindow();
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(plain(m.text())); });
   page.on('pageerror', (e) => consoleErrors.push(plain(e)));
@@ -146,4 +152,4 @@ async function open() {
 
   server.kill();
   finish();
-})().catch((e) => { console.error(plain(e)); process.exit(1); });
+})().catch((e) => { console.error(plain(e), lastWords); process.exit(1); });
