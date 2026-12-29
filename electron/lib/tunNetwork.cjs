@@ -53,6 +53,15 @@
 //     in fact apply. So success is judged by asking the stack whether the
 //     address is there, and the whole sequence is retried a few times before
 //     giving up.
+//
+// WHY THE TWO /1 ROUTES ARE CHECKED AFTERWARDS
+// --------------------------------------------
+// route.exe exits 0 when an add is refused: it prints "The route addition
+// failed: ..." and returns success (only a missing elevation exits 1). Its exit
+// code was the only thing looked at, so a refused route left the app saying
+// "connected" with every program still on the physical NIC -- and the exit-IP
+// panel, which asks through the local proxy port, agreed. So the stack is asked
+// whether the routes are there, and New-NetRoute gets a try at a missing one.
 const { execFile } = require('child_process');
 const net = require('net');
 const dns = require('dns');
@@ -125,6 +134,15 @@ function assignAddressScript(ifIndex, address, prefixLength) {
     + '$have | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue; '
     + `New-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -IPAddress '${address}' -PrefixLength ${prefixLength} | Out-Null `
     + "}; 'ok' } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
+}
+
+// Leaves a route that is already there alone; 'ok' means both are in place.
+function ensureCaptureRoutesScript(ifIndex, gateway, metric) {
+  return "$ErrorActionPreference='Stop'; try { "
+    + "foreach ($p in '0.0.0.0/1','128.0.0.0/1') { "
+    + `if (-not (Get-NetRoute -DestinationPrefix $p -InterfaceIndex ${ifIndex} -ErrorAction SilentlyContinue)) { `
+    + `New-NetRoute -DestinationPrefix $p -InterfaceIndex ${ifIndex} -NextHop '${gateway}' -RouteMetric ${metric} -PolicyStore ActiveStore | Out-Null `
+    + "} }; 'ok' } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
 }
 
 function hasAddressScript(ifIndex, address) {
@@ -341,11 +359,12 @@ class TunNetwork {
     // 4. The two halves of the address space. More specific than 0.0.0.0/0, so
     //    they take precedence without disturbing it.
     for (const [dest, mask] of [['0.0.0.0', '128.0.0.0'], ['128.0.0.0', '128.0.0.0']]) {
-      const rr = await this.exec('route', ['add', dest, 'mask', mask, gateway, 'metric', String(metric), 'if', String(ifIndex)]);
-      if (!rr.ok) {
-        await this.teardown();
-        throw new Error(`افزودن مسیر تانل ناموفق بود: ${detailOf(rr).slice(0, 200)}`);
-      }
+      await this.exec('route', ['add', dest, 'mask', mask, gateway, 'metric', String(metric), 'if', String(ifIndex)]);
+    }
+    const rr = await this.ps(ensureCaptureRoutesScript(ifIndex, gateway, metric));
+    if (!rr.ok) {
+      await this.teardown();
+      throw new Error(`افزودن مسیر تانل ناموفق بود: ${detailOf(rr).slice(0, 200)}`);
     }
 
     // 5. Flush the resolver so nothing keeps answering from a pre-tunnel cache.

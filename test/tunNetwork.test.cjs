@@ -24,6 +24,10 @@ function makeExec(behave = {}) {
         calls.push('ps:adapter');
         return ok(JSON.stringify({ ifIndex: IF_INDEX, Name: ADAPTER, Status: 'Up' }));
       }
+      if (script.includes('New-NetRoute')) {
+        calls.push('ps:ensureRoutes');
+        return behave.ensureRoutes ? behave.ensureRoutes() : ok('ok');
+      }
       if (script.includes('Get-NetRoute')) {
         calls.push('ps:defaultRoute');
         return ok(JSON.stringify({ ifIndex: 7, NextHop: '192.168.1.1', RouteMetric: 0 }));
@@ -151,4 +155,23 @@ test('when every way fails, the user sees the real reasons and nothing is left b
   assert.ok(!f.calls.includes('route:add'), 'no capture routes without an address');
   assert.ok(f.calls.includes('ps:dnsReset'), 'teardown ran');
   assert.equal(tun.isApplied, false);
+});
+
+test('a capture route Windows refused is not reported as a connection', async () => {
+  // route.exe exits 0 even when it prints "The route addition failed", which is
+  // what the fake's `route` does here too: only asking the stack can tell.
+  const f = makeExec({ ensureRoutes: () => f.fail('The parameter is incorrect.') });
+  const tun = makeTun(f.exec);
+  await assert.rejects(tun.apply(APPLY), /افزودن مسیر تانل ناموفق بود: The parameter is incorrect/);
+  assert.ok(f.calls.includes('ps:ensureRoutes'));
+  assert.ok(f.calls.includes('route:delete'), 'teardown ran');
+  assert.equal(tun.isApplied, false);
+});
+
+test('the capture routes are checked after route.exe has had its go', async () => {
+  const f = makeExec();
+  const tun = makeTun(f.exec);
+  await tun.apply(APPLY);
+  assert.ok(f.calls.indexOf('ps:ensureRoutes') > f.calls.lastIndexOf('route:add'));
+  assert.ok(tun.isApplied);
 });
