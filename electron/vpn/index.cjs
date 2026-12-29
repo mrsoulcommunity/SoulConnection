@@ -22,7 +22,7 @@ const { KillSwitchGuard } = require('./killSwitchGuard.cjs');
 const { ReconnectPolicy } = require('./reconnect.cjs');
 const { describeConnectError } = require('./connectError.cjs');
 
-const { XrayProcess, killOrphans } = require('../lib/xrayProcess.cjs');
+const { XrayProcess } = require('../lib/xrayProcess.cjs');
 const { TunNetwork } = require('../lib/tunNetwork.cjs');
 const { SystemProxyController } = require('../lib/systemProxyController.cjs');
 const { StatsClient } = require('../lib/statsApi.cjs');
@@ -223,7 +223,6 @@ function createVpnCore(deps) {
     // adapter that died with the process. Matched strictly by the tunnel
     // gateway address, so nothing else is ever touched.
     reconcileStaleRoutes: () => TunNetwork.reconcileStale(TUN_GATEWAY),
-    killOrphans: () => killOrphans(xrayBin),
     teardownRoutes: () => tunNetwork.teardown(),
     recentLogs: () => logRing,
     missingBinaryMessage: MISSING_XRAY,

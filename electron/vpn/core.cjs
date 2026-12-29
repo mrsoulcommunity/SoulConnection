@@ -87,7 +87,6 @@ class VpnCore extends EventEmitter {
    * @param {function} [deps.xrayExists]         () => boolean
    * @param {function} [deps.probeCadence]       (settings) => ms
    * @param {function} [deps.getTunnelDns]        (settings) => string[]|null
-   * @param {function} [deps.killOrphans]         an xray left by a crashed run
    * @param {function} [deps.reconcileStaleRoutes]
    * @param {function} [deps.teardownRoutes]
    * @param {function} [deps.recentLogs]
@@ -128,7 +127,6 @@ class VpnCore extends EventEmitter {
       xrayExists: deps.xrayExists || (() => true),
       probeCadence: deps.probeCadence || (() => 8000),
       getTunnelDns: deps.getTunnelDns || (() => null),
-      killOrphans: deps.killOrphans || (async () => {}),
       reconcileStaleRoutes: deps.reconcileStaleRoutes || (async () => 0),
       teardownRoutes: deps.teardownRoutes || (async () => {}),
       _recentLogs: deps.recentLogs || (() => []),
@@ -727,7 +725,6 @@ class VpnCore extends EventEmitter {
     await this.killSwitch.syncAtStartup();
     this._reconcileProxy('startup');
     try {
-      await this.killOrphans();
       const removed = await this.reconcileStaleRoutes();
       if (removed) this.log(`[tun] removed ${removed} stale route(s)`);
     } catch { /* best effort */ }
