@@ -100,7 +100,7 @@ async function main() {
     fs.writeFileSync(file, JSON.stringify(config));
     return spawn(standIn, ['run', '-c', file], { windowsHide: true, env: { ...process.env, XRAY_LOCATION_ASSET: assets }, stdio: 'ignore' });
   };
-  const marker = (port, word) => new Promise((r) => { http.createServer((_q, s) => s.end(word)).listen(port, '127.0.0.1', r); });
+  const marker = (port, word) => new Promise((r) => { http.createServer((_q, s) => s.setHeader('content-type', 'text/plain').end(word)).listen(port, '127.0.0.1', r); });
   await marker(18080, 'SERVER');
   await marker(18084, 'ISP');
   await marker(18086, 'ISP6');
@@ -114,6 +114,7 @@ async function main() {
   });
   xray('server', {
     log: { loglevel: 'none' },
+    dns: { servers: ['8.8.4.4'], queryStrategy: 'UseIPv4' }, // its own: the machine's is lied to
     inbounds: [inbound(24443), inbound(24444, { network: 'tcp', security: 'tls', tlsSettings: { certificates: [cert] } })],
     outbounds: [toReal, to('word', '127.0.0.1:18080')],
     routing: { rules: [{ type: 'field', port: 80, network: 'tcp', outboundTag: 'word' }] },

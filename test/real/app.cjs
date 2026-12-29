@@ -19,7 +19,7 @@ const { version } = require('../../package.json');
 
 const [oldSetup, newSetup] = process.argv.slice(2).map((f) => path.resolve(f));
 const bin = path.join(__dirname, '..', '..', 'bin');
-const dir = path.join(process.env.LOCALAPPDATA, 'Programs', 'Soul Connection');
+const dir = path.join(process.env.LOCALAPPDATA, 'Programs', 'soul-connection');
 const exe = path.join(dir, 'Soul Connection.exe');
 const UUID = '11111111-2222-4333-8444-555555555555';
 const LINK = `vless://${UUID}@127.0.0.1:24443?type=tcp#my own server`;
@@ -46,7 +46,7 @@ async function open() {
 }
 
 (async () => {
-  http.createServer((_q, s) => s.end('SERVER')).listen(18080, '127.0.0.1');
+  http.createServer((_q, s) => s.setHeader('content-type', 'text/plain').end('SERVER')).listen(18080, '127.0.0.1');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-app-'));
   const conf = path.join(work, 'server.json');
   fs.writeFileSync(conf, JSON.stringify({
@@ -59,7 +59,8 @@ async function open() {
   const own = await myIp();
 
   section('update from the release before');
-  check((await run(oldSetup, ['/S'], { timeout: 300000 })).ok && fs.existsSync(exe), 'the old release installs');
+  const first = await run(oldSetup, ['/S'], { timeout: 300000 });
+  check(first.ok && fs.existsSync(exe), 'the old release installs', `${first.code} ${fs.readdirSync(path.dirname(dir)).filter((d) => /soul/i.test(d))}`);
   let a = await open();
   note('old version', (await a.soul('getAppInfo')).version);
   await a.soul('addLink', LINK);
