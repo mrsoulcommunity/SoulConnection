@@ -152,4 +152,4 @@ async function open() {
 
   server.kill();
   finish();
-})().catch((e) => { console.error(plain(e), lastWords); process.exit(1); });
+})().catch(async (e) => { await sleep(3000); console.error(plain(e), lastWords); process.exit(1); });
