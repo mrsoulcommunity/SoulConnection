@@ -45,7 +45,8 @@ const V6 = '2606:4700:4700::1111';
 const viaV4 = () => curl('http://1.1.1.1/');
 const viaName = () => curl('http://example.com/');
 const viaV6 = () => curl('-g', `http://[${V6}]/`);
-const https = (url = 'https://www.gstatic.com/generate_204') => curl('-o', 'NUL', '-w', '%{http_code}', url);
+// No revocation check: it goes over plain HTTP, which the stand-ins answer.
+const https = (url = 'https://www.gstatic.com/generate_204') => curl('--ssl-no-revoke', '-o', 'NUL', '-w', '%{http_code}', url);
 const expect = async (asked, word, what) => {
   const r = await asked;
   check(r.text === word, what, `${r.text} ${r.ms}ms`);
@@ -112,9 +113,8 @@ async function main() {
   const inbound = (port, streamSettings) => ({
     listen: '127.0.0.1', port, protocol: 'vless', settings: { clients: [{ id: UUID }], decryption: 'none' }, streamSettings,
   });
-  const serverLog = path.join(work, 'server.log');
   xray('server', {
-    log: { loglevel: 'info', access: 'none', error: serverLog },
+    log: { loglevel: 'none' },
     dns: { servers: ['8.8.4.4'], queryStrategy: 'UseIPv4' }, // its own: the machine's is lied to
     inbounds: [inbound(24443), inbound(24444, { network: 'tcp', security: 'tls', tlsSettings: { certificates: [cert] } })],
     outbounds: [toReal, to('word', '127.0.0.1:18080')],
@@ -172,7 +172,6 @@ async function main() {
   await expect(curl('http://lied.example/'), 'SERVER', 'a name the ISP lies about');
   await expect(https(), '204', 'https to a site the ISP lies about');
   await expect(https('https://gemini.google.com/robots.txt'), '200', 'https to Gemini');
-  console.log(fs.readFileSync(serverLog, 'utf8').split('\n').filter((l) => /google|gstatic|fail|ends|:443/.test(l)).slice(-30).join('\n'));
   const source = await ps(`$s=New-Object Net.Sockets.Socket('InterNetworkV6','Dgram','Udp'); $s.Connect('${V6}',9); $s.LocalEndPoint.Address.ToString()`);
   check(source.startsWith('fd5c:'), 'IPv6 gets our private address, so Windows prefers IPv4', source.split(':')[0]);
   note('routes', await tunRoutes());

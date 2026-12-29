@@ -24,6 +24,10 @@ const exe = path.join(dir, 'Soul Connection.exe');
 const UUID = '11111111-2222-4333-8444-555555555555';
 const LINK = `vless://${UUID}@127.0.0.1:24443?type=tcp#my own server`;
 
+// Chromium cannot start its sandboxed processes on the runner, where the whole
+// session is elevated ("GPU process launch failed: error_code=18").
+const ARGS = ['--no-sandbox'];
+
 const plain = (e) => String(e.message || e).split('\n')[0].replace(/\d+\.\d+\.\d+\.\d+/g, 'x.x.x.x').slice(0, 160);
 const running = (name = 'Soul Connection') => ps(`(Get-Process '${name}' -EA 0 | ? Path -like '${dir}*').Id -join ' '`);
 const killApp = async () => { for (const id of (await running()).split(' ').filter(Boolean)) await run('taskkill', ['/f', '/pid', id]); };
@@ -35,7 +39,7 @@ const myIp = async () => (await curl('https://checkip.amazonaws.com')).text;
 const consoleErrors = [];
 let lastWords = ''; // of the program, for when it leaves on its own
 async function open() {
-  const app = await electron.launch({ executablePath: exe, timeout: 60000, env: { ...process.env, SC_DEBUG: '1' } });
+  const app = await electron.launch({ executablePath: exe, args: ARGS, timeout: 60000, env: { ...process.env, SC_DEBUG: '1' } });
   const said = [];
   for (const out of [app.process().stdout, app.process().stderr]) out.on('data', (d) => said.push(String(d)));
   app.process().on('exit', (code, signal) => {
@@ -98,7 +102,7 @@ async function open() {
   check(await until(async () => (await a.state()) === 'connected'), 'and connects');
 
   section('started a second time');
-  const second = spawn(exe, [], { stdio: 'ignore' });
+  const second = spawn(exe, ARGS, { stdio: 'ignore' });
   const left = await Promise.race([new Promise((r) => second.on('exit', () => r(true))), sleep(20000).then(() => false)]);
   check(left, 'the second copy leaves');
   check((await a.state()) === 'connected' && (await wininet()) === 'SERVER', 'the first one stays connected', await proxyState());
