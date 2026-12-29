@@ -26,7 +26,7 @@ function makeExec(behave = {}) {
       }
       if (script.includes('New-NetRoute')) {
         calls.push('ps:ensureRoutes');
-        return behave.ensureRoutes ? behave.ensureRoutes() : ok('ok');
+        return behave.ensureRoutes ? behave.ensureRoutes(script) : ok();
       }
       if (script.includes('Get-NetRoute')) {
         calls.push('ps:defaultRoute');
@@ -173,5 +173,17 @@ test('the capture routes are checked after route.exe has had its go', async () =
   const tun = makeTun(f.exec);
   await tun.apply(APPLY);
   assert.ok(f.calls.indexOf('ps:ensureRoutes') > f.calls.lastIndexOf('route:add'));
+  assert.ok(tun.isApplied);
+});
+
+test('the server route is checked too, but a refusal does not end the connection', async () => {
+  let script = '';
+  const f = makeExec({ ensureRoutes: (s) => { script = s; return f.ok('203.0.113.5/32: The parameter is incorrect.'); } });
+  const logged = [];
+  const tun = new TunNetwork({ exec: f.exec, sleep: async () => {}, log: (m) => logged.push(m) });
+  await tun.apply(APPLY);
+  assert.match(script, /'203\.0\.113\.5\/32' -InterfaceIndex 7 -NextHop '192\.168\.1\.1'/);
+  assert.ok(script.indexOf('203.0.113.5/32') < script.indexOf('0.0.0.0/1'), 'pinned before anything is captured');
+  assert.ok(logged.some((m) => /server route refused.*203\.0\.113\.5/.test(m)));
   assert.ok(tun.isApplied);
 });

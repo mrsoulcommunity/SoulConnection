@@ -54,14 +54,17 @@
 //     address is there, and the whole sequence is retried a few times before
 //     giving up.
 //
-// WHY THE TWO /1 ROUTES ARE CHECKED AFTERWARDS
-// --------------------------------------------
+// WHY THE ROUTES ARE CHECKED AFTERWARDS
+// -------------------------------------
 // route.exe exits 0 when an add is refused: it prints "The route addition
 // failed: ..." and returns success (only a missing elevation exits 1). Its exit
 // code was the only thing looked at, so a refused route left the app saying
 // "connected" with every program still on the physical NIC -- and the exit-IP
 // panel, which asks through the local proxy port, agreed. So the stack is asked
 // whether the routes are there, and New-NetRoute gets a try at a missing one.
+// A missing /1 route is fatal. A missing server host route is only logged: xray
+// names the network card itself (see onCard in xrayConfig.cjs), so the tunnel
+// works without it, and for a server on 127.0.0.1 Windows refuses it rightly.
 const { execFile } = require('child_process');
 const net = require('net');
 const dns = require('dns');
@@ -137,13 +140,14 @@ function assignAddressScript(ifIndex, address, prefixLength) {
     + "}; 'ok' } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
 }
 
-// Leaves a route that is already there alone; 'ok' means both are in place.
-function ensureCaptureRoutesScript(ifIndex, gateway, metric) {
-  return "$ErrorActionPreference='Stop'; try { "
-    + "foreach ($p in '0.0.0.0/1','128.0.0.0/1') { "
-    + `if (-not (Get-NetRoute -DestinationPrefix $p -InterfaceIndex ${ifIndex} -ErrorAction SilentlyContinue)) { `
-    + `New-NetRoute -DestinationPrefix $p -InterfaceIndex ${ifIndex} -NextHop '${gateway}' -RouteMetric ${metric} -PolicyStore ActiveStore | Out-Null `
-    + "} }; 'ok' } catch { [Console]::Out.Write($_.Exception.Message); exit 1 }";
+// Leaves a route that is already there alone. Exit 0 means every `capture`
+// route is in place; a refused `pins` route is a line of output.
+function ensureRoutesScript({ pins, capture }) {
+  const ensure = (r) => `if (-not (Get-NetRoute -DestinationPrefix '${r.prefix}' -InterfaceIndex ${r.ifIndex} -ErrorAction SilentlyContinue)) { `
+    + `New-NetRoute -DestinationPrefix '${r.prefix}' -InterfaceIndex ${r.ifIndex} -NextHop '${r.nextHop}' -RouteMetric ${r.metric} -PolicyStore ActiveStore | Out-Null }; `;
+  return "$ErrorActionPreference='Stop'; "
+    + pins.map((r) => `try { ${ensure(r)}} catch { [Console]::Out.WriteLine('${r.prefix}: ' + $_.Exception.Message) }; `).join('')
+    + `try { ${capture.map(ensure).join('')}} catch { [Console]::Out.Write($_.Exception.Message); exit 1 }`;
 }
 
 function hasAddressScript(ifIndex, address) {
@@ -360,8 +364,10 @@ class TunNetwork {
 
     // 3. Pin the proxy server outside the tunnel. Without this the outbound
     //    connection to the server is itself captured -> immediate loop.
+    const pins = [];
     if (def && def.nextHop && def.nextHop !== '0.0.0.0') {
       for (const ip of serverIps) {
+        pins.push({ prefix: `${ip}/32`, nextHop: def.nextHop, ifIndex: def.ifIndex, metric: 1 });
         await this.exec('route', ['add', ip, 'mask', '255.255.255.255', def.nextHop, 'metric', '1', 'if', String(def.ifIndex)]);
       }
     } else if (serverIps.length) {
@@ -373,11 +379,15 @@ class TunNetwork {
     for (const [dest, mask] of [['0.0.0.0', '128.0.0.0'], ['128.0.0.0', '128.0.0.0']]) {
       await this.exec('route', ['add', dest, 'mask', mask, gateway, 'metric', String(metric), 'if', String(ifIndex)]);
     }
-    const rr = await this.ps(ensureCaptureRoutesScript(ifIndex, gateway, metric));
+    const rr = await this.ps(ensureRoutesScript({
+      pins,
+      capture: ['0.0.0.0/1', '128.0.0.0/1'].map((prefix) => ({ prefix, nextHop: gateway, ifIndex, metric })),
+    }));
     if (!rr.ok) {
       await this.teardown();
       throw new Error(`افزودن مسیر تانل ناموفق بود: ${detailOf(rr).slice(0, 200)}`);
     }
+    if (rr.out.trim()) this.log(`[tun] server route refused: ${rr.out.trim()}`);
 
     // 5. Flush the resolver so nothing keeps answering from a pre-tunnel cache.
     await this.exec('ipconfig', ['/flushdns']);
