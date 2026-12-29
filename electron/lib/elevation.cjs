@@ -9,14 +9,16 @@ const WHOAMI = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'w
 // administrator), 16384 is "System". "net session" used to be asked instead,
 // and it also fails for an administrator when the Server service is off, which
 // is common on "debloated" Windows: such a user was told to run the app as
-// administrator while doing exactly that. A process's elevation never changes
-// after startup, so the answer is cached.
+// administrator while doing exactly that. A whoami that cannot run is a yes:
+// the packed app is always started as administrator (its manifest asks for it),
+// and a no would make it start itself again, forever. A process's elevation
+// never changes after startup, so the answer is cached.
 let cachedElevation = null;
 function isElevated() {
   if (cachedElevation !== null) return Promise.resolve(cachedElevation);
   return new Promise((resolve) => {
     execFile(WHOAMI, ['/groups'], { windowsHide: true }, (err, stdout) => {
-      cachedElevation = !err && /S-1-16-(12288|16384)\b/.test(stdout);
+      cachedElevation = !!err || /S-1-16-(12288|16384)\b/.test(stdout);
       resolve(cachedElevation);
     });
   });
