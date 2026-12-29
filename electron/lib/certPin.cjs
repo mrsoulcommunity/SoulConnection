@@ -9,6 +9,7 @@
 const tls = require('tls');
 const net = require('net');
 const crypto = require('crypto');
+const card = require('./card.cjs');
 
 function peerCertificate(profile, timeoutMs) {
   return new Promise((resolve) => {
@@ -16,6 +17,7 @@ function peerCertificate(profile, timeoutMs) {
     const socket = tls.connect({
       host: profile.address,
       port: profile.port,
+      ...card.bind(profile.address),
       servername: net.isIP(name) ? undefined : name,
       rejectUnauthorized: false,
       timeout: timeoutMs,

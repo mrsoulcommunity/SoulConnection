@@ -321,7 +321,7 @@ function assemble(profile, opts, inbounds) {
   ];
   if (shieldDialer) outbounds.push(shieldDialer);
 
-  const card = tunMode ? opts.outboundInterface : null;
+  const card = opts.outboundInterface;
   if (card) {
     // A server on this machine or its LAN may not be behind that card at all.
     const bound = isLocalTarget(profile.address) ? ['direct'] : ['proxy', 'direct', shield.DIALER_TAG];

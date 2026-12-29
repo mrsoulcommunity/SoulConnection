@@ -16,6 +16,7 @@ const { pinCertificate } = require('./certPin.cjs');
 const { proxyPing } = require('./proxyPing.cjs');
 const { XrayProcess } = require('./xrayProcess.cjs');
 const { findFreePort } = require('./freePort.cjs');
+const card = require('./card.cjs');
 
 const SPEED_HOST = 'speed.cloudflare.com';
 const DOWN_PATH = '/__down?bytes=80000000';
@@ -95,7 +96,7 @@ function tcpPingOnce(address, port, timeoutMs, signal) {
     socket.once('connect', () => finish(Date.now() - start));
     socket.once('error', () => finish(-1));
     socket.once('timeout', () => finish(-1));
-    socket.connect(port, address);
+    socket.connect({ port, host: address, ...card.bind(address) });
   });
 }
 
@@ -106,7 +107,10 @@ function icmpPingStats(address, { count = 4, timeoutMs = 3000, signal } = {}) {
     let out = '';
     let proc;
     try {
-      proc = spawn('ping', ['-n', String(count), '-w', String(timeoutMs), address], { windowsHide: true });
+      const { localAddress } = card.bind(address);
+      proc = spawn('ping', [
+        '-n', String(count), '-w', String(timeoutMs), ...(localAddress ? ['-4', '-S', localAddress] : []), address,
+      ], { windowsHide: true });
     } catch {
       return resolve(null);
     }
@@ -190,7 +194,9 @@ async function startTestTunnel(profile, { xrayBin, xrayAssetDir, workRoot, signa
   const socksPort = await findFreePort(base);
   const httpPort = await findFreePort(socksPort + 1);
   const workDir = path.join(workRoot, `test-${socksPort}-${Date.now()}`);
-  const config = buildXrayConfig(await pinCertificate(profile), { socksPort, httpPort, mode: 'proxy', logLevel: 'warning', shield });
+  const config = buildXrayConfig(await pinCertificate(profile), {
+    socksPort, httpPort, mode: 'proxy', logLevel: 'warning', shield, outboundInterface: card.name(),
+  });
 
   const xp = new XrayProcess(xrayBin, workDir, xrayAssetDir);
   const bootStart = Date.now();

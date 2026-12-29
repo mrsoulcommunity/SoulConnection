@@ -17,6 +17,7 @@
 //     the tooltip.
 const net = require('net');
 const dns = require('dns');
+const card = require('./card.cjs');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -40,7 +41,7 @@ function handshake(address, port, timeoutMs) {
     socket.once('error', () => finish(-1));
     socket.once('timeout', () => finish(-1));
 
-    socket.connect(port, address);
+    socket.connect({ port, host: address, ...card.bind(address) });
   });
 }
 

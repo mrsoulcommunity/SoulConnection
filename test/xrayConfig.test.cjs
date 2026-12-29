@@ -71,7 +71,7 @@ test('in tunnel mode every exit of xray itself names the network card', () => {
 });
 
 test('without a known card, and in proxy mode, nothing is bound', () => {
-  for (const opts of [{ mode: 'tun', outboundInterface: null }, { mode: 'proxy', outboundInterface: 'Wi-Fi' }]) {
+  for (const opts of [{ mode: 'tun', outboundInterface: null }, { mode: 'proxy' }]) {
     const config = buildXrayConfig(profile, { ...opts, routingRules: lanPolicy });
     assert.ok(!JSON.stringify(config).includes('"interface"'));
     assert.ok(!JSON.stringify(config).includes('direct-lan'));

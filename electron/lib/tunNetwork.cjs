@@ -82,6 +82,7 @@ const { execFile } = require('child_process');
 const net = require('net');
 const dns = require('dns');
 const os = require('os');
+const card = require('./card.cjs');
 
 const ADDRESS_V6 = 'fd5c:90:90::2';
 
@@ -428,6 +429,7 @@ class TunNetwork {
     // 6. Flush the resolver so nothing keeps answering from a pre-tunnel cache.
     await this.exec('ipconfig', ['/flushdns']);
 
+    if (def && def.name) card.set({ name: def.name, address: this.cardAddress(def.name).split(',')[0] });
     this.log('[tun] routes installed');
     return { ifIndex, serverIps, v6Leaks: !v6.ok };
   }
@@ -441,6 +443,7 @@ class TunNetwork {
   async teardown() {
     const state = this.applied;
     this.applied = null;
+    card.set(null);
     if (!state) return;
 
     // By gateway: another VPN may have the same pair of its own.
