@@ -8,19 +8,18 @@
 // cancelled from the renderer via cancel(token).
 const net = require('net');
 const tls = require('tls');
-const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { buildXrayConfig } = require('./xrayConfig.cjs');
 const { pinCertificate } = require('./certPin.cjs');
+const { proxyPing } = require('./proxyPing.cjs');
 const { XrayProcess } = require('./xrayProcess.cjs');
 const { findFreePort } = require('./freePort.cjs');
 
 const SPEED_HOST = 'speed.cloudflare.com';
 const DOWN_PATH = '/__down?bytes=80000000';
 const UP_PATH = '/__up';
-const PROBE_URL = 'http://www.gstatic.com/generate_204';
 
 // ---- cancellation registry ----
 const controllers = new Map();
@@ -229,27 +228,7 @@ async function startTestTunnel(profile, { xrayBin, xrayAssetDir, workRoot, signa
 // One plain-HTTP probe through the local proxy inbound → RTT of a full
 // request over the tunnel (DNS + protocol + routing on the far side).
 function probeViaProxy(httpPort, timeoutMs, signal) {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    let settled = false;
-    const finish = (ms) => { if (!settled) { settled = true; resolve(ms); } };
-    const req = http.request({
-      host: '127.0.0.1',
-      port: httpPort,
-      method: 'GET',
-      path: PROBE_URL,
-      headers: { Host: 'www.gstatic.com', Connection: 'close' },
-      timeout: timeoutMs,
-      signal,
-    }, (res) => {
-      res.resume();
-      res.on('end', () => finish(Date.now() - start));
-      res.on('error', () => finish(-1));
-    });
-    req.on('timeout', () => { req.destroy(); finish(-1); });
-    req.on('error', () => finish(-1));
-    req.end();
-  });
+  return proxyPing({ port: httpPort, signal }, timeoutMs);
 }
 
 // ---- Mode 2: real configuration ping ----

@@ -6,7 +6,7 @@ const http = require('http');
 // `host`/credentials come from the user's Network settings -- probing the
 // wrong address, or omitting configured proxy auth, measures nothing useful
 // (an unauthenticated request is answered locally with a 407 in microseconds).
-function proxyPing({ host = '127.0.0.1', port, username, password } = {}, timeoutMs = 12000) {
+function proxyPing({ host = '127.0.0.1', port, username, password, signal } = {}, timeoutMs = 12000) {
   return new Promise((resolve) => {
     const start = Date.now();
     let settled = false;
@@ -29,13 +29,14 @@ function proxyPing({ host = '127.0.0.1', port, username, password } = {}, timeou
       path: 'http://www.gstatic.com/generate_204',
       headers,
       timeout: timeoutMs,
+      signal,
     }, (res) => {
       res.resume();
-      // Anything the proxy rejects locally (407 auth, 403 routing block) never
-      // crossed the tunnel, so its timing is meaningless -- report "no answer"
-      // rather than a flattering sub-millisecond number.
-      const rejectedLocally = res.statusCode === 407 || res.statusCode === 403;
-      res.on('end', () => finish(rejectedLocally ? -1 : Date.now() - start));
+      // An answer that is not a success comes from the local xray, not from the
+      // far end: 407 auth, 403 routing block, and above all the 503 it gives
+      // when it could not get through to the server. Timing that one is how a
+      // dead server had a ping at the bottom of the window while no site opened.
+      res.on('end', () => finish(res.statusCode >= 400 ? -1 : Date.now() - start));
       res.on('error', () => finish(-1));
     });
 
