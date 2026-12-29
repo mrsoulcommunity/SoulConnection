@@ -79,6 +79,8 @@ async function open() {
   check((await a.soul('getSettings')).launchOnStartup === true, 'and so are the settings');
   check(await until(async () => (await task()) === 'Ready'), 'start with Windows has moved to a task', await task());
   check((await runEntry()) === '', 'and the old entry is gone');
+  const said = await a.soul('addLink', 'nothing').catch((err) => String(err.message));
+  check(!/remote method|Error: [^:]*Error:/.test(said) && /[\u0600-\u06ff]/.test(said), 'an error is the Persian sentence alone', plain(said).replace('page.evaluate: Error: ', ''));
   await a.soul('connect', mine.id);
   check((await a.state()) === 'connected', 'connects');
   check((await wininet()) === 'SERVER', 'a program that follows Windows goes through the server');
