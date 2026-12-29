@@ -320,7 +320,8 @@ async function main() {
     data.profiles.push(winner.profile);
     store.set('connectionMode', 'tun');
     check(await connect(winner.profile.id), 'connects in full tunnel');
-    const exit = await curl('https://checkip.amazonaws.com');
+    let exit = await curl('https://checkip.amazonaws.com');
+    if (!exit.ok) { note('its first answer', exit.text); exit = await curl('https://checkip.amazonaws.com'); } // a stranger's server
     check(/^[\d.]+$/.test(exit.text) && exit.text !== ownIp, 'the exit address is not ours', `${exit.ok} ${exit.ms}ms`);
     check(!(await viaV6()).ok || !/ISP/.test((await viaV6()).text), 'nothing answers outside');
     await expect(https('https://www.google.com/generate_204'), '204', 'Google');

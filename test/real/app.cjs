@@ -152,7 +152,7 @@ async function open() {
   check((await task()) === '', 'the task is gone');
   check((await curl('http://1.1.1.1/')).ok, 'the Kill Switch is gone');
   check((await proxyState()).startsWith('0|'), 'no proxy is left', await proxyState());
-  check(fs.existsSync(path.join(process.env.APPDATA, 'soul-connection', 'profiles.json')), 'the servers of the user are kept');
+  check(fs.existsSync(path.join(process.env.APPDATA, 'Soul Connection', 'profiles.json')), 'the servers of the user are kept');
 
   server.kill();
   finish();

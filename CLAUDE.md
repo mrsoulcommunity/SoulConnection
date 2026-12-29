@@ -314,7 +314,7 @@ Two things make the harness worth more than it looks:
 - **The installer is dual-arch, the portable build is x64-only.** Intentional: a portable
   exe has no installer step that could pick a payload.
 - **Portable data lives next to the exe.** `PORTABLE_EXECUTABLE_DIR` switches the store to
-  `data\profiles.json`; the installed build uses `%APPDATA%\soul-connection\profiles.json`.
+  `data\profiles.json`; the installed build uses `%APPDATA%\Soul Connection\profiles.json`.
 - **Profiles are irreplaceable user data.** Any change to `store.cjs`'s write path must keep
   the tmp → fsync → `.bak` → rename sequence and the quarantine-on-corruption behavior.
 - **`soul server.txt` is live data**, fetched by `soulPool.cjs` from `main` on GitHub.
