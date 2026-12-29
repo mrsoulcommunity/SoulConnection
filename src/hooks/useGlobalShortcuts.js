@@ -13,6 +13,8 @@ import { useCallback, useEffect } from 'react';
 // `modalOpen` is raised by ModalShell for every dialog in the app (and by
 // useModalOpenFlag for the overlays that aren't dialogs), so the one flag
 // answers for all of them.
+const isKey = (e, letter) => e.code === `Key${letter}` || e.key.toUpperCase() === letter;
+
 export default function useGlobalShortcuts({
   finderOpen,
   setFinderOpen,
@@ -30,8 +32,7 @@ export default function useGlobalShortcuts({
   useEffect(() => {
     const onKey = (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
-      const k = e.key.toLowerCase();
-      if (k !== 'k' && k !== 'f') return;
+      if (!isKey(e, 'K') && !isKey(e, 'F')) return;
       // Closing is always allowed: the finder's own search box is an input, so
       // the guard would otherwise trap the user inside the thing they opened.
       if (!finderOpen && shortcutBlocked(e)) return;
@@ -49,10 +50,11 @@ export default function useGlobalShortcuts({
   // this shortcut already has in their fingers. It still stands aside for a
   // dialog that owns the screen, so it can never open behind one.
   //
-  // Matched on `code` OR `key`, and it has to be both.
+  // Matched on `code` OR `key` (isKey, like every shortcut here), and it has to
+  // be both.
   //
-  // `key` alone breaks for this app's own users: with Shift held on a Persian
-  // layout, `key` is whatever that layout puts on the P key, so the shortcut
+  // `key` alone breaks for this app's own users: on a Persian layout `key` is
+  // whatever that layout puts on the P key, so the shortcut
   // would simply not exist for them. `code` alone breaks anywhere the event
   // has no physical key behind it -- a synthetic event, an IME, an on-screen
   // keyboard, an automation driver -- where `code` arrives empty and the
@@ -61,7 +63,7 @@ export default function useGlobalShortcuts({
   useEffect(() => {
     const onKey = (e) => {
       if (!(e.ctrlKey || e.metaKey) || !e.shiftKey) return;
-      if (e.code !== 'KeyP' && e.key.toLowerCase() !== 'p') return;
+      if (!isKey(e, 'P')) return;
       if (!paletteOpen && document.body.dataset.modalOpen === 'true') return;
       e.preventDefault();
       setPaletteOpen((v) => !v);
@@ -76,7 +78,7 @@ export default function useGlobalShortcuts({
   // shortcut and the palette's "افزودن از کلیپ‌بورد" cannot disagree.
   useEffect(() => {
     const onKey = (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'v') return;
+      if (!(e.ctrlKey || e.metaKey) || !isKey(e, 'V')) return;
       if (finderOpen || shortcutBlocked(e)) return;
       e.preventDefault();
       onAddFromClipboard();
