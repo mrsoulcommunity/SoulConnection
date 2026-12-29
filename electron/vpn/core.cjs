@@ -214,7 +214,12 @@ class VpnCore extends EventEmitter {
     const activity = this.machine.beginActivity('select', reason);
     const wasConnected = this.machine.state === 'connected';
     this.machine.to('connecting', { reason });
+    // The Kill Switch lets nobody out, us included, so behind it every server
+    // looks dead and this could never connect again. The user has asked for a
+    // connection; connect() to one server lifts the block as early as this.
+    const blocked = this.killSwitch.blocking;
     try {
+      if (blocked) await this.killSwitch.clear();
       const profileId = await select({ signal: activity.signal, activity });
       activity.throwIfCancelled();
       if (!profileId) throw new Error('سروری انتخاب نشد');
@@ -228,6 +233,7 @@ class VpnCore extends EventEmitter {
         if (wasConnected && this.session) this.machine.to('connected', { reason: `${reason}-kept` });
         else this.machine.to('disconnected', { reason: `${reason}-failed` });
       }
+      if (blocked && !this.session) await this.killSwitch.block();
       throw err;
     } finally {
       activity.end();
@@ -531,7 +537,10 @@ class VpnCore extends EventEmitter {
           // because nothing re-checked their intent after the wait.
           await delay(attempt.delayMs, activity.signal);
           activity.throwIfCancelled();
-          const target = await this.selectOnReconnect({ profileId, signal: activity.signal });
+          // Behind the Kill Switch no server can be measured, and lifting it
+          // is not ours to decide here: go back to the same one.
+          const target = this.killSwitch.blocking
+            ? profileId : await this.selectOnReconnect({ profileId, signal: activity.signal });
           activity.throwIfCancelled();
           await this._open(target || profileId, activity, 'reconnect');
           break;

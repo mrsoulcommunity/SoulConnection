@@ -1,12 +1,12 @@
 'use strict';
 const { execFile } = require('child_process');
 
-// Windows Firewall (WFP) picks rule precedence by specificity, not insertion
-// order or allow-vs-block: a rule that names a program or remote IP is more
-// specific than the bare "block everything" rule below, so the two allow
-// rules win even though the block rule also matches. That's what lets a
-// single generic block-all rule co-exist with "but let xray's own process
-// and loopback through" without any priority/weight flags.
+// In Windows Firewall a block rule beats every allow rule, however specific
+// the allow rule is: measured on a real machine, xray gets nothing out while
+// the block is on, and loopback works only because the firewall never filters
+// it. So whoever has to reach a server first lifts the block -- see
+// killSwitchGuard.cjs and VpnCore.connectVia. The two allow rules are kept for
+// a policy that blocks outbound traffic by default, where they do count.
 const RULE_BLOCK = 'SoulConnectionKillSwitch-Block';
 const RULE_ALLOW_XRAY = 'SoulConnectionKillSwitch-AllowXray';
 const RULE_ALLOW_LOOPBACK = 'SoulConnectionKillSwitch-AllowLoopback';

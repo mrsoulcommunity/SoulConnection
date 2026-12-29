@@ -514,3 +514,43 @@ test('failover is told whether the live server was the user\'s own choice', asyn
   const manual = origins.filter((o) => typeof o === 'boolean');
   assert.deepStrictEqual(manual, [true, false, false, true]);
 });
+
+// ---- choosing a server behind the Kill Switch ----
+
+function blockingKillSwitch(calls) {
+  const ks = {
+    blocking: true,
+    clear: async () => { calls.push('lift'); ks.blocking = false; },
+    block: async () => { calls.push('block'); ks.blocking = true; },
+    onConnected: async () => { ks.blocking = false; },
+    onSessionEnded: async () => { ks.blocking = true; },
+    syncAtStartup: async () => {},
+  };
+  return ks;
+}
+
+test('the block is lifted while the best server is looked for, and put back if none is found', async () => {
+  const calls = [];
+  const killSwitch = blockingKillSwitch(calls);
+  const { core } = makeCore({ killSwitch });
+  await assert.rejects(core.connectVia(async () => { calls.push('sweep'); throw new Error('nothing answered'); }));
+  assert.deepEqual(calls, ['lift', 'sweep', 'block']);
+
+  await core.connectVia(async () => 'a');
+  assert.equal(core.state, 'connected');
+  assert.equal(killSwitch.blocking, false);
+});
+
+test('after a drop behind the Kill Switch the same server is reopened without measuring', async () => {
+  const { core, tunnel } = makeCore({
+    killSwitch: blockingKillSwitch([]),
+    selectOnReconnect: async () => { throw new Error('every server looks dead from behind the block'); },
+  });
+  await core.connect('a');
+  const session = tunnel.active;
+  tunnel.active = null;
+  tunnel.emit('dropped', session);
+  await sleep(120);
+  assert.equal(core.state, 'connected');
+  assert.equal(core.session.profileId, 'a');
+});
