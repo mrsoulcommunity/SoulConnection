@@ -17,12 +17,9 @@
 //
 // Afterwards the same on the machine's real card, with a server of the app's
 // public pool. The log is public: no address of a server is printed.
-if (!process.env.GITHUB_ACTIONS) {
-  console.error('This changes routes, DNS, proxy and firewall. CI only.');
-  process.exit(2);
-}
+const { sleep, run, ps, until, check, note, section, finish, curl, INET: inet, tunRoutes, proxyState } = require('./helpers.cjs');
 
-const { spawn, execFile, execFileSync } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -43,34 +40,8 @@ const UUID = '11111111-2222-4333-8444-555555555555';
 const SERVER = '93.184.216.7'; // never reached: the stand-in ISP keeps it here
 const V6 = '2606:4700:4700::1111';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const run = (file, args, opts = {}) => new Promise((resolve) => {
-  execFile(file, args, { windowsHide: true, timeout: 60000, ...opts }, (err, out, serr) => (
-    resolve({ ok: !err, code: err ? err.code : 0, out: String(out).trim(), err: String(serr).trim() })));
-});
-const ps = async (script) => (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script])).out;
-const until = async (test, ms = 30000) => {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (await test()) return true; await sleep(250); }
-  return false;
-};
-
-let failed = 0;
-const check = (ok, what, detail = '') => {
-  if (!ok) failed++;
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail !== '' ? `  [${detail}]` : ''}`);
-};
-const note = (what, value) => console.log(`NOTE  ${what}: ${value}`);
-const section = (name) => console.log(`\n== ${name}`);
-
 // ---- asking from another process ----
 
-const CURL = path.join(process.env.SystemRoot, 'System32', 'curl.exe');
-async function curl(...args) {
-  const t = Date.now();
-  const r = await run(CURL, ['-s', '--noproxy', '*', '--max-time', '15', ...args]);
-  return { ok: r.ok, ms: Date.now() - t, text: r.ok ? r.out.replace(/\s+/g, ' ').slice(0, 60) : `curl exit ${r.code}` };
-}
 const viaV4 = () => curl('http://1.1.1.1/');
 const viaName = () => curl('http://example.com/');
 const viaV6 = () => curl('-g', `http://[${V6}]/`);
@@ -168,6 +139,7 @@ async function main() {
   const lease = (ip) => ps(`Get-NetIPAddress -InterfaceAlias isp -AddressFamily IPv4 -EA 0 | Remove-NetIPAddress -Confirm:$false;
     Get-NetRoute -InterfaceAlias isp -DestinationPrefix 0.0.0.0/0 -EA 0 | Remove-NetRoute -Confirm:$false;
     New-NetIPAddress -InterfaceAlias isp -IPAddress ${ip} -PrefixLength 24 -DefaultGateway 192.0.2.1 | Out-Null;
+    Set-NetRoute -InterfaceAlias isp -DestinationPrefix 0.0.0.0/0 -RouteMetric 0;
     Set-NetIPInterface -InterfaceAlias isp -InterfaceMetric 1;
     Set-DnsClientServerAddress -InterfaceAlias isp -ServerAddresses 192.0.2.1`);
   await lease('192.0.2.2');
@@ -179,11 +151,8 @@ async function main() {
   const connect = async (id, core = vpn) => {
     try { await core.connect(id); return true; } catch (e) { if (!quiet) console.log(`      connect: ${e.message}`); return false; }
   };
-  const tunRoutes = () => ps("(Get-NetRoute -EA 0 | ? { $_.InterfaceAlias -like 'soulconnection*' -or $_.NextHop -eq '10.90.90.1' } | % { $_.DestinationPrefix }) -join ' '");
   const serverRoutes = () => ps(`(Get-NetRoute -DestinationPrefix ${SERVER}/32 -EA 0 | % { $_.NextHop }) -join ' '`);
-  const inet = "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'";
   const runOnce = "'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce'";
-  const proxyState = () => ps(`$p=Get-ItemProperty ${inet}; "$($p.ProxyEnable)|$($p.ProxyServer)|$($p.AutoConfigURL)"`);
 
   section('before');
   await expect(viaV4(), 'ISP', 'IPv4 leaves through the stand-in ISP');
@@ -280,10 +249,10 @@ async function main() {
   await expect(viaV4(), 'SERVER', 'it was connected');
   app.kill('SIGKILL');
   await sleep(1500);
-  note('its xray lives on', (await appXray()) !== '');
+  check((await appXray()) === '', 'its xray goes with it');
   const next = makeCore();
   await next.recoverFromUnclean();
-  check((await tunRoutes()) === '' && (await appXray()) === '', 'the next start cleans up');
+  check((await tunRoutes()) === '', 'no route is left after the next start');
   await expect(viaV4(), 'ISP', 'the internet is back');
   check(await connect('one', next), 'and it connects again');
   await expect(viaV4(), 'SERVER', 'traffic passes');
@@ -364,6 +333,5 @@ async function main() {
   check((await curl('https://checkip.amazonaws.com')).text === ownIp, 'our own address is back');
 
   await vpn.shutdown();
-  console.log(`\n${failed ? `${failed} FAILED` : 'all passed'}`);
-  process.exit(failed ? 1 : 0);
+  finish();
 }
