@@ -3,7 +3,7 @@
 ; Kept in scripts/ and not in electron-builder's default build/ folder, which
 ; is gitignored here.
 ;
-; The one hook: never install from inside the folder being replaced.
+; preInit: never install from inside the folder being replaced.
 ;
 ; Every release up to 1.3.0 downloads its update into "<install dir>\Updates"
 ; and runs it from there. The installer then asks the old uninstaller to clear
@@ -58,4 +58,29 @@
     Pop $1
     Pop $0
   !endif
+!macroend
+
+; customUnInstall: what the app has put into Windows and nobody else would ever
+; take out -- the start-at-sign-in task, a system proxy left at a dead port (the
+; app keeps the command that switches it off in RunOnce while it is on), and the
+; Kill Switch, which would block all traffic for good. The uninstaller has no
+; admin rights of its own, so only that last one asks for them, and only when
+; the rule is really there. Not during an update: the new version is about to
+; start and needs all three as they are.
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    nsExec::Exec 'schtasks.exe /delete /tn "Soul Connection" /f'
+    Pop $R0
+    ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\RunOnce" "SoulConnectionProxyOff"
+    ${if} $R0 != ""
+      nsExec::Exec '$R0'
+      Pop $R1
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\RunOnce" "SoulConnectionProxyOff"
+    ${endIf}
+    nsExec::Exec 'netsh.exe advfirewall firewall show rule name=SoulConnectionKillSwitch-Block'
+    Pop $R0
+    ${if} $R0 == 0
+      ExecShellWait "runas" "netsh.exe" 'advfirewall firewall delete rule name=SoulConnectionKillSwitch-Block' SW_HIDE
+    ${endIf}
+  ${endIf}
 !macroend

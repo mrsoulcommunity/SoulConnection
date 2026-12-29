@@ -40,6 +40,7 @@ const { JsonStore } = require('./lib/store.cjs');
 const { sanitizeBackup } = require('./lib/backup.cjs');
 const sessionLog = require('./lib/sessionLog.cjs');
 const { isElevated, relaunchElevated } = require('./lib/elevation.cjs');
+const { setStartAtLogin } = require('./lib/startAtLogin.cjs');
 const { UpdateManager, MODES: UPDATE_MODES } = require('./lib/update/index.cjs');
 const { ShieldManager, MODES: SHIELD_MODES } = require('./lib/shield/index.cjs');
 const { isKnown: isShieldKey } = require('./lib/shield/profiles.cjs');
@@ -723,7 +724,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged) updateManager.start();
 
   const settings = getSettings();
-  app.setLoginItemSettings({ openAtLogin: !!settings.launchOnStartup });
+  setStartAtLogin(app, !!settings.launchOnStartup);
   scheduleSubAutoUpdate();
 
   // A crash, a force-quit, or a machine that lost power while connected leaves
@@ -1561,7 +1562,7 @@ ipcMain.handle('settings:update', async (_e, patch) => {
   const settings = updateSettings(clean);
 
   if ('launchOnStartup' in clean) {
-    app.setLoginItemSettings({ openAtLogin: !!settings.launchOnStartup });
+    setStartAtLogin(app, !!settings.launchOnStartup);
   }
   if ('subAutoUpdateInterval' in clean) {
     scheduleSubAutoUpdate();
@@ -1650,7 +1651,7 @@ ipcMain.handle('settings:resetAll', async () => {
   await vpn.killSwitch.onSettingChanged(false, { connected: false });
   const settings = { ...DEFAULT_SETTINGS };
   store.set('settings', settings);
-  app.setLoginItemSettings({ openAtLogin: !!settings.launchOnStartup });
+  setStartAtLogin(app, !!settings.launchOnStartup);
   scheduleSubAutoUpdate();
   invalidateRoutingCache();
   vpn.restartHealth();
@@ -1806,7 +1807,7 @@ ipcMain.handle('app:importBackup', async () => {
     if ('killSwitchEnabled' in cleanSettings) {
       await vpn.killSwitch.onSettingChanged(cleanSettings.killSwitchEnabled, { connected: false });
     }
-    app.setLoginItemSettings({ openAtLogin: !!getSettings().launchOnStartup });
+    setStartAtLogin(app, !!getSettings().launchOnStartup);
     scheduleSubAutoUpdate();
     invalidateRoutingCache();
     vpn.restartHealth();
