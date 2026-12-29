@@ -29,9 +29,21 @@
 // pointed at a dead port would kill their internet) while `desired` stays true,
 // so the next connect puts it straight back.
 
-const systemProxy = require('./systemProxy.cjs');
+const net = require('net');
+const windowsProxy = require('./systemProxy.cjs');
 
+const { isLoopback, parseHostPort, pointsAt, buildBypass } = windowsProxy;
 const DRIFT_POLL_MS = 6000;
+
+function listening(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host: '127.0.0.1', timeout: 1000 });
+    const done = (yes) => { socket.destroy(); resolve(yes); };
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
 
 class SystemProxyController {
   /**
@@ -41,8 +53,10 @@ class SystemProxyController {
    * @param {function} deps.getTunnel      () => { connected, host, port } | null
    * @param {function} deps.onChange       (status) => void, called on every status change
    * @param {function} [deps.notify]       (title, body) => void, user-visible warnings
+   * @param {object}   [deps.windows]      read/apply/clear; tests pass a fake
    */
-  constructor({ store, getSettings, getTunnel, onChange, notify = () => {} }) {
+  constructor({ store, getSettings, getTunnel, onChange, notify = () => {}, windows = windowsProxy }) {
+    this.windows = windows;
     this.store = store;
     this.getSettings = getSettings;
     this.getTunnel = getTunnel;
@@ -96,27 +110,32 @@ class SystemProxyController {
     };
   }
 
-  // Is the currently-configured proxy one of ours? Loopback plus a port we
-  // either use right now or are configured to use. Anything else belongs to
-  // the user or another tool and is never touched.
+  // Is the currently-configured proxy one of ours? Loopback plus the port we
+  // are listening on, or the one we wrote and have not taken back -- kept in
+  // the store, so a leftover is recognised after a crash too. Not "a port we
+  // are configured to use": other VPN apps have the same defaults, and theirs
+  // was switched off every few seconds while ours was only open in the tray.
   isOurs(state) {
-    if (!state || !state.port || !systemProxy.isLoopback(state.host)) return false;
-    const s = this.getSettings();
+    if (!state || !state.port || !isLoopback(state.host)) return false;
     const tunnel = this.getTunnel();
-    const ports = new Set([s.socksPort, s.httpPort]);
-    if (tunnel && tunnel.port) ports.add(tunnel.port);
-    for (const p of this.store.get('systemProxyKnownPorts', [])) ports.add(p);
-    return ports.has(state.port);
+    if (tunnel && tunnel.port === state.port) return true;
+    const applied = this.store.get('systemProxyApplied');
+    if (applied !== undefined) return applied === state.port;
+    // Before 1.5.3 only a list of every port ever written was kept.
+    return [this.getSettings().httpPort, ...this.store.get('systemProxyKnownPorts', [])].includes(state.port);
   }
 
-  _rememberPort(port) {
-    // Ports drift when one is busy at connect time (findFreePort bumps them).
-    // Remembering the ones we have actually written lets a later cleanup still
-    // recognise its own leftovers -- including after a restart.
-    const known = new Set(this.store.get('systemProxyKnownPorts', []));
-    if (known.has(port)) return;
-    known.add(port);
-    this.store.set('systemProxyKnownPorts', [...known].slice(-8));
+  _setApplied(port) {
+    if (this.store.get('systemProxyApplied') !== port) this.store.set('systemProxyApplied', port);
+  }
+
+  // What to put back when ours comes off. Not another program's local proxy
+  // that has been closed since: that would leave Windows at a dead port.
+  async _saved() {
+    const saved = this.store.get('systemProxySaved', null);
+    if (!saved || !saved.enabled) return saved;
+    const { host, port } = parseHostPort(saved.server);
+    return !isLoopback(host) || await listening(port) ? saved : { ...saved, enabled: false, server: '' };
   }
 
   // Publishes only when something a consumer could act on has actually moved.
@@ -177,7 +196,7 @@ class SystemProxyController {
   }
 
   async _reconcileOnce({ reason, force }) {
-    this.actual = await systemProxy.read();
+    this.actual = await this.windows.read();
     this.checkedAt = Date.now();
 
     if (!this.actual.readable) {
@@ -199,10 +218,10 @@ class SystemProxyController {
 
   async _converge(tunnel, { force, reason }) {
     const settings = this.getSettings();
-    const bypass = systemProxy.buildBypass(settings.customBypass);
+    const bypass = buildBypass(settings.customBypass);
 
     // Already correct, and the bypass list hasn't drifted either.
-    if (!force && systemProxy.pointsAt(this.actual, tunnel.host, tunnel.port)
+    if (!force && pointsAt(this.actual, tunnel.host, tunnel.port)
         && this.actual.bypass === bypass) {
       this.lastError = null;
       return;
@@ -210,25 +229,26 @@ class SystemProxyController {
 
     // First time we take over a config that isn't ours, keep the user's own
     // settings so they can be put back on the way out. Ours (or nothing) is
-    // not worth preserving.
-    if (this.actual.enabled && !this.isOurs(this.actual) && !this.store.get('systemProxySaved', null)) {
+    // not worth preserving. A PAC script is always the user's: apply() removes it.
+    const ours = this.isOurs(this.actual);
+    if (((this.actual.enabled && !ours) || this.actual.pac) && !this.store.get('systemProxySaved', null)) {
       this.store.set('systemProxySaved', {
-        enabled: this.actual.enabled,
-        server: this.actual.server,
-        bypass: this.actual.bypass,
+        enabled: this.actual.enabled && !ours,
+        server: ours ? '' : this.actual.server,
+        bypass: ours ? '' : this.actual.bypass,
         pac: this.actual.pac,
       });
     }
 
     try {
-      this.actual = await systemProxy.apply(tunnel.host, tunnel.port, bypass);
-      this._rememberPort(tunnel.port);
+      this._setApplied(tunnel.port); // first, so a crash halfway is still ours to undo
+      this.actual = await this.windows.apply(tunnel.host, tunnel.port, bypass);
       this.lastError = null;
     } catch (err) {
       // The write failed or Windows didn't take it. Report it instead of
       // leaving the UI claiming a proxy that isn't there.
       this.lastError = err.message;
-      this.actual = await systemProxy.read().catch(() => this.actual);
+      this.actual = await this.windows.read().catch(() => this.actual);
       if (reason !== 'drift') {
         this.notify('پروکسی سیستم اعمال نشد', err.message);
       }
@@ -236,21 +256,26 @@ class SystemProxyController {
   }
 
   async _withdraw({ reason }) {
+    const ours = this.actual.enabled && this.isOurs(this.actual);
+    // Switched off at sign-in after a shutdown (see SWITCH_OFF in
+    // systemProxy.cjs), with the user's own settings still in our keeping.
+    const owed = !this.actual.enabled && this.store.get('systemProxyApplied') && this.store.get('systemProxySaved', null);
     // Nothing enabled, or enabled but not ours -> leave the machine alone.
-    if (!this.actual.enabled || !this.isOurs(this.actual)) {
+    if (!ours && !owed) {
       this.lastError = null;
+      this._setApplied(null);
       // A foreign proxy means the user's own config is live again; any
       // snapshot we were holding is stale.
       if (this.actual.enabled) this.store.set('systemProxySaved', null);
       return;
     }
 
-    const saved = this.store.get('systemProxySaved', null);
     try {
-      this.actual = await systemProxy.clear({ restore: saved });
+      this.actual = await this.windows.clear({ restore: await this._saved() });
       this.store.set('systemProxySaved', null);
+      this._setApplied(null);
       this.lastError = null;
-      if (reason === 'startup') {
+      if (ours && reason === 'startup') {
         this.notify(
           'پروکسی سیستم پاک شد',
           'پروکسی سیستم روی پورت خاموش برنامه مانده بود و اینترنت را قطع می‌کرد. برطرف شد.'
@@ -258,7 +283,7 @@ class SystemProxyController {
       }
     } catch (err) {
       this.lastError = err.message;
-      this.actual = await systemProxy.read().catch(() => this.actual);
+      this.actual = await this.windows.read().catch(() => this.actual);
     }
   }
 
@@ -298,10 +323,8 @@ class SystemProxyController {
    */
   async withdrawForShutdown() {
     try {
-      const state = await systemProxy.read();
-      if (!state.enabled || !this.isOurs(state)) return;
-      await systemProxy.clear({ restore: this.store.get('systemProxySaved', null) });
-      this.store.set('systemProxySaved', null);
+      this.actual = await this.windows.read();
+      if (this.actual.readable) await this._withdraw({ reason: 'shutdown' });
     } catch { /* best effort -- we are on the way out */ }
   }
 }

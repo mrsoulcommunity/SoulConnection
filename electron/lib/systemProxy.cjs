@@ -25,6 +25,14 @@ const { execFile } = require('child_process');
 
 const REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
 
+// Windows ends the app without a word when it shuts down or the user signs out,
+// so nothing runs that could take the proxy off, and the next morning no
+// browser has internet until this app is opened. So while our proxy is on, the
+// switch-off waits here: Windows runs it once at the next sign-in, and a normal
+// disconnect removes it again.
+const RUN_ONCE = ['HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce', '/v', 'SoulConnectionProxyOff'];
+const SWITCH_OFF = `reg.exe add "${REG_KEY}" /v ProxyEnable /t REG_DWORD /d 0 /f`;
+
 function reg(args) {
   return new Promise((resolve, reject) => {
     execFile('reg.exe', args, { windowsHide: true }, (err, stdout, stderr) => {
@@ -162,6 +170,7 @@ async function apply(host, port, bypass = DEFAULT_BYPASS) {
   await reg(['add', REG_KEY, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d', bypass, '/f']);
   // See note 3 at the top of the file: with this present, nothing below matters.
   await regQuiet(['delete', REG_KEY, '/v', 'AutoConfigURL', '/f']);
+  await regQuiet(['add', ...RUN_ONCE, '/t', 'REG_SZ', '/d', SWITCH_OFF, '/f']);
   await reg(['add', REG_KEY, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', '1', '/f']);
 
   notifyWinInet();
@@ -199,6 +208,7 @@ async function clear({ restore = null } = {}) {
   }
   const enable = restore && restore.enabled ? '1' : '0';
   await reg(['add', REG_KEY, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', enable, '/f']);
+  await regQuiet(['delete', ...RUN_ONCE, '/f']);
 
   notifyWinInet();
 

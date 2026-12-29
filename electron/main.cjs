@@ -194,7 +194,8 @@ const store = new JsonStore(path.join(userDataDir, 'profiles.json'), {
   // already ran have their own value persisted and keep it.
   systemProxyDesired: true,
   systemProxySaved: null,      // the user's own proxy config, parked while ours is active
-  systemProxyKnownPorts: [],   // ports we have written, so leftovers stay recognisable
+  // systemProxyApplied: the port we have written and not taken back, or null.
+  // Has no default: undefined means "never reconciled by 1.5.3 or later".
   // One line per finished tunnel, newest first -- see lib/sessionLog.cjs. Its
   // own key rather than a field in `settings` for the same reason routingRules
   // has one: it is a growing collection, not a preference, and the settings
