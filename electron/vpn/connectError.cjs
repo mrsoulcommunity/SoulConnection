@@ -43,6 +43,13 @@ const XRAY_FAILURES = [
     'این کانفیگ از قابلیتی استفاده می‌کند که نسخه‌ی فعلی Xray پشتیبانی نمی‌کند.'],
 ];
 
+// Creating the tunnel adapter. "already been completed" is another program
+// holding an adapter of that name. Windows also says "access is denied" to an
+// administrator (an antivirus, a driver policy), so the sentence covers both.
+const NO_ADAPTER = /wintun|initialization has already been completed|access is denied/i;
+const NO_ADAPTER_TEXT = 'ویندوز اجازه نداد آداپتور تانل ساخته شود. برنامه باید با «Run as administrator» باز شده باشد. '
+  + 'اگر باز شده، VPNهای دیگر را ببند و یک بار ویندوز را ری‌استارت کن.';
+
 const MAX_DETAIL = 180;
 
 // The last non-empty line of xray's output is the one that says what went
@@ -68,19 +75,18 @@ function lastLine(message) {
  */
 function describeConnectError(err, mode, missingBinaryMsg) {
   const message = (err && err.message) || '';
-  // Elevation first: in tunnel mode it outranks anything else xray said,
-  // because nothing can work until it is resolved.
-  if (mode === 'tun' && /access is denied/i.test(message)) {
-    return new Error('حالت تانل نیاز به اجرای برنامه با دسترسی مدیر (Administrator) دارد');
-  }
   if (err && err.code === 'ENOENT') return new Error(missingBinaryMsg);
   // Already Persian means it came from our own code and is already the
   // sentence we want to show.
   if (/[\u0600-\u06FF]/.test(message)) return err;
 
   const detail = lastLine(message);
-  const matched = XRAY_FAILURES.find(([pattern]) => pattern.test(message));
-  const text = matched ? matched[1] : 'اتصال برقرار نشد.';
+  // Without xray's progress lines: every start prints "[Info] infra/conf/serial:
+  // Reading config", and with it every failure read as "this config is invalid".
+  const said = message.split('\n').filter((l) => !/\[(Info|Debug)\]/.test(l)).join('\n');
+  const matched = XRAY_FAILURES.find(([pattern]) => pattern.test(said));
+  const noAdapter = mode === 'tun' && NO_ADAPTER.test(said);
+  const text = noAdapter ? NO_ADAPTER_TEXT : (matched ? matched[1] : 'اتصال برقرار نشد.');
   const out = new Error(detail ? `${text}\n${detail}` : text);
   // Kept so the original is still reachable from a log or a crash report,
   // without it being what the user reads.

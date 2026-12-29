@@ -1,16 +1,22 @@
 'use strict';
 const { execFile } = require('child_process');
+const path = require('path');
 
-// "net session" only succeeds when the current process holds admin rights --
-// a standard, dependency-free way to check elevation on Windows. A process's
-// elevation token never changes after startup, so caching the probe avoids
-// spawning a child process every time the user switches to TUN or Kill Switch.
+// By full path: PATH may lead to another whoami first (Git's knows no /groups).
+const WHOAMI = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'whoami.exe');
+
+// The process's own integrity level: S-1-16-12288 is "High" (run as
+// administrator), 16384 is "System". "net session" used to be asked instead,
+// and it also fails for an administrator when the Server service is off, which
+// is common on "debloated" Windows: such a user was told to run the app as
+// administrator while doing exactly that. A process's elevation never changes
+// after startup, so the answer is cached.
 let cachedElevation = null;
 function isElevated() {
   if (cachedElevation !== null) return Promise.resolve(cachedElevation);
   return new Promise((resolve) => {
-    execFile('net', ['session'], { windowsHide: true }, (err) => {
-      cachedElevation = !err;
+    execFile(WHOAMI, ['/groups'], { windowsHide: true }, (err, stdout) => {
+      cachedElevation = !err && /S-1-16-(12288|16384)\b/.test(stdout);
       resolve(cachedElevation);
     });
   });

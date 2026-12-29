@@ -13,6 +13,13 @@ const fs = require('fs');
 // overlaps. Must be set before app is ready.
 app.commandLine.appendSwitch('high-dpi-support', '1');
 
+// reg, route, netsh and powershell are started by name, and on a machine whose
+// PATH has lost System32 (a careless installer is enough) every one of them is
+// "not found": no system proxy, no routes, and no admin rights as far as the
+// app could tell.
+const SYSTEM32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+process.env.PATH = [process.env.PATH, SYSTEM32, path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0')].filter(Boolean).join(';');
+
 const { parseLink, parseMany, newId, parseSubscriptionUserinfo, buildCustomProfile } = require('./lib/parsers.cjs');
 
 // ---- The VPN ----

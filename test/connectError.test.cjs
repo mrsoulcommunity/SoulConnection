@@ -69,11 +69,22 @@ test('a message we wrote ourselves is passed through untouched', () => {
   assert.equal(describe('کانفیگ پیدا نشد'), 'کانفیگ پیدا نشد');
 });
 
+test('a tunnel adapter that cannot be made is not blamed on the config', () => {
+  // What a real run printed: the first line is there on every start.
+  const taken = xrayExit(23,
+    '2026/01/01 10:00:00.1 [Info] infra/conf/serial: Reading config: &{Name:active-config.json Format:json}',
+    'Failed to start: main: failed to create server > An attempt was made to perform an initialization operation when initialization has already been completed.');
+  assert.match(describe(taken, 'tun'), /آداپتور تانل/);
+  assert.doesNotMatch(describe(taken, 'tun'), /کانفیگ این سرور/);
+  // An administrator can be refused too, so he is not simply told to be one.
+  assert.match(describe(xrayExit(1, 'Access is denied.'), 'tun'), /اگر باز شده/);
+});
+
 test('elevation outranks whatever else xray said, but only in tunnel mode', () => {
   const denied = xrayExit(1, 'CreateFile failed: Access is denied.');
-  assert.match(describe(denied, 'tun'), /دسترسی مدیر/);
+  assert.match(describe(denied, 'tun'), /Run as administrator/);
   // In proxy mode the same text is not an elevation problem.
-  assert.doesNotMatch(describe(denied, 'proxy'), /دسترسی مدیر/);
+  assert.doesNotMatch(describe(denied, 'proxy'), /administrator/);
 });
 
 test('a missing binary is reported as such, whatever the message says', () => {

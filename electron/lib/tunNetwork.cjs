@@ -326,7 +326,7 @@ class TunNetwork {
     const adapter = await this.waitForAdapter(adapterName);
     if (!adapter) {
       throw new Error(
-        `آداپتور تانل («${adapterName}») ساخته نشد. مطمئن شوید برنامه با دسترسی مدیر اجرا شده است.`
+        `آداپتور تانل («${adapterName}») ساخته نشد. VPNهای دیگر را ببند و یک بار ویندوز را ری‌استارت کن.`
       );
     }
     const ifIndex = adapter.ifIndex;
