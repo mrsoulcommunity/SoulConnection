@@ -43,6 +43,9 @@ function relaunchElevated(app) {
     ? `Start-Process -FilePath ${quoted(exePath)} -ArgumentList ${quoted(`"${appPath}"`)} -Verb RunAs`
     : `Start-Process -FilePath ${quoted(exePath)} -Verb RunAs`;
 
+  // The elevated copy starts while this one is still here, and would take
+  // itself for a second copy of the app and leave.
+  app.releaseSingleInstanceLock();
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
@@ -50,6 +53,7 @@ function relaunchElevated(app) {
       { windowsHide: true },
       (err) => {
         if (err) {
+          app.requestSingleInstanceLock();
           resolve(false);
           return;
         }

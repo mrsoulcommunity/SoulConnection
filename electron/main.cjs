@@ -154,6 +154,25 @@ if (process.env.PORTABLE_EXECUTABLE_DIR) {
   app.setPath('userData', path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'data'));
 }
 
+// ---- One copy at a time ----
+//
+// Closing the window hides it in the tray, so opening the shortcut again is an
+// everyday thing to do. That used to start a second copy next to the hidden
+// one, and the second copy's start-up cleanup (recoverFromUnclean) took the
+// routes and the system proxy of the first for leftovers of a crash and removed
+// them: still "connected", nothing in the tunnel. The lock is per userData
+// folder, so this has to come after the portable path above; app.exit rather
+// than quit, because quitting runs that same cleanup.
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0);
+  return;
+}
+app.on('second-instance', () => {
+  // Quit and opened again before the teardown was over: come back after it.
+  if (quitCleanupDone) app.relaunch();
+  else showMainWindow();
+});
+
 const userDataDir = app.getPath('userData');
 fs.mkdirSync(userDataDir, { recursive: true });
 const store = new JsonStore(path.join(userDataDir, 'profiles.json'), {
