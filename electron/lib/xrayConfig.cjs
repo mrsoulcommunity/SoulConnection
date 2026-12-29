@@ -11,17 +11,48 @@ function isIpLiteral(address) {
   return net.isIP(String(address || '').replace(/^\[|\]$/g, '')) !== 0;
 }
 
+// The newer half of a share link: settings the parser has no field for. Read
+// from the link itself, so a server saved by an older version has them as well.
+function linkParams(p) {
+  try { return new URL(p.link).searchParams; } catch { return new URLSearchParams(); }
+}
+function jsonParam(params, name) {
+  try {
+    const v = JSON.parse(params.get(name));
+    return v && typeof v === 'object' ? v : undefined;
+  } catch { return undefined; }
+}
+
+// mKCP's `header` and `seed` were removed in xray 26 (a hard config error);
+// both now live in `finalmask`, one entry per layer. A server whose link has
+// neither still expects the original checksum layer.
+function kcpMask(p, params) {
+  const header = p.headerType && p.headerType !== 'none' ? String(p.headerType).replace('wechat-video', 'wechat') : '';
+  const seed = params.get('seed') || p.path;
+  return {
+    udp: [
+      ...(header ? [{ type: `header-${header}` }] : []),
+      seed ? { type: 'mkcp-aes128gcm', settings: { password: seed } } : { type: 'mkcp-original' },
+    ],
+  };
+}
+
 function streamSettings(p) {
   const s = { network: p.network || 'tcp' };
+  const params = linkParams(p);
 
   if (p.security === 'tls' || p.security === 'reality') {
     s.security = p.security;
     if (p.security === 'tls') {
       s.tlsSettings = {
         serverName: p.sni || p.address,
-        allowInsecure: !!p.allowInsecure,
         alpn: p.alpn ? p.alpn.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
         fingerprint: p.fingerprint || undefined,
+        // Never `allowInsecure`: since 2026-06-01 xray refuses the whole config
+        // over it. certPin.cjs supplies what replaced it.
+        pinnedPeerCertSha256: p.pinnedCert || params.get('pcs') || undefined,
+        verifyPeerCertByName: params.get('vcn') || undefined,
+        echConfigList: params.get('ech') || undefined,
       };
     } else {
       s.realitySettings = {
@@ -30,6 +61,7 @@ function streamSettings(p) {
         publicKey: p.publicKey || '',
         shortId: p.shortId || '',
         spiderX: p.spiderX || '',
+        mldsa65Verify: params.get('pqv') || undefined,
       };
     }
   }
@@ -52,13 +84,18 @@ function streamSettings(p) {
         path: p.path || '/',
         host: p.host || undefined,
         mode: p.mode || 'auto',
+        extra: jsonParam(params, 'extra'),
       };
       break;
     case 'httpupgrade':
       s.httpupgradeSettings = { path: p.path || '/', host: p.host || undefined };
       break;
     case 'grpc':
-      s.grpcSettings = { serviceName: p.serviceName || '', multiMode: p.mode === 'multi' };
+      s.grpcSettings = {
+        serviceName: p.serviceName || '',
+        multiMode: p.mode === 'multi',
+        authority: params.get('authority') || undefined,
+      };
       break;
     // The standalone HTTP/2 transport was removed in xray 26 and folded into
     // XHTTP as its "stream-one" mode. Emitting the old `httpSettings` makes
@@ -75,6 +112,7 @@ function streamSettings(p) {
         mode: 'stream-one',
       };
       break;
+    case 'raw':
     case 'tcp':
       if (p.headerType === 'http') {
         s.tcpSettings = {
@@ -85,18 +123,12 @@ function streamSettings(p) {
         };
       }
       break;
-    // mKCP's `header.type` was removed in xray 26; the same packet
-    // obfuscation now lives under `finalmask` as "udp header-<type>". The old
-    // key is a hard config error rather than an ignored one, so mKCP profiles
-    // could not connect at all. Plain mKCP carries no mask, which is exactly
-    // what `header.type: none` used to mean.
-    case 'kcp': {
+    case 'kcp':
       s.kcpSettings = {};
-      const mask = p.headerType && p.headerType !== 'none' ? String(p.headerType) : '';
-      if (mask) s.kcpSettings.finalmask = `udp header-${mask}`;
+      s.finalmask = kcpMask(p, params);
       break;
-    }
   }
+  if (params.has('fm')) s.finalmask = jsonParam(params, 'fm') || s.finalmask;
   return s;
 }
 

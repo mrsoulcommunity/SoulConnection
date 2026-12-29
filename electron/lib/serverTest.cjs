@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { buildXrayConfig } = require('./xrayConfig.cjs');
+const { pinCertificate } = require('./certPin.cjs');
 const { XrayProcess } = require('./xrayProcess.cjs');
 const { findFreePort } = require('./freePort.cjs');
 
@@ -190,7 +191,7 @@ async function startTestTunnel(profile, { xrayBin, xrayAssetDir, workRoot, signa
   const socksPort = await findFreePort(base);
   const httpPort = await findFreePort(socksPort + 1);
   const workDir = path.join(workRoot, `test-${socksPort}-${Date.now()}`);
-  const config = buildXrayConfig(profile, { socksPort, httpPort, mode: 'proxy', logLevel: 'warning', shield });
+  const config = buildXrayConfig(await pinCertificate(profile), { socksPort, httpPort, mode: 'proxy', logLevel: 'warning', shield });
 
   const xp = new XrayProcess(xrayBin, workDir, xrayAssetDir);
   const bootStart = Date.now();

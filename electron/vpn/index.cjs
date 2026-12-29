@@ -36,6 +36,7 @@ const { testLocalProxy } = require('../lib/localProxyTest.cjs');
 const killSwitchRules = require('../lib/killSwitch.cjs');
 const serverTest = require('../lib/serverTest.cjs');
 const routingRulesLib = require('../lib/routing/rules.cjs');
+const { pinCertificate } = require('../lib/certPin.cjs');
 const { buildXrayConfig, TUN_NAME, TUN_ADDRESS, TUN_GATEWAY, TUN_PREFIX, TUN_DNS } = require('../lib/xrayConfig.cjs');
 
 const MAX_PROXY_LOGS = 300;
@@ -98,6 +99,7 @@ function createVpnCore(deps) {
     tunNetwork,
     dispatcherHost,
     buildConfig: buildXrayConfig,
+    prepareProfile: pinCertificate,
     tunConfig: {
       name: TUN_NAME,
       address: TUN_ADDRESS,

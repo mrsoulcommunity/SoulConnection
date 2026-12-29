@@ -49,14 +49,20 @@ class Tunnel extends EventEmitter {
    * @param {object} deps.tunNetwork      TunNetwork
    * @param {object} deps.dispatcherHost  DispatcherHost
    * @param {function} deps.buildConfig   (profile, opts) => xray config
+   * @param {function} [deps.prepareProfile] (profile) => Promise<profile>, what has
+   *                                      to be asked of the server beforehand
    * @param {object} deps.tunConfig       { name, address, prefixLength, gateway, dnsServers }
    */
-  constructor({ xray, tunNetwork, dispatcherHost, buildConfig, tunConfig, log = () => {}, cardPollMs = CARD_POLL_MS }) {
+  constructor({
+    xray, tunNetwork, dispatcherHost, buildConfig, prepareProfile = async (p) => p,
+    tunConfig, log = () => {}, cardPollMs = CARD_POLL_MS,
+  }) {
     super();
     this.xray = xray;
     this.tunNetwork = tunNetwork;
     this.dispatcherHost = dispatcherHost;
     this.buildConfig = buildConfig;
+    this.prepareProfile = prepareProfile;
     this.tunConfig = tunConfig;
     this.log = log;
     this.cardPollMs = cardPollMs;
@@ -82,9 +88,10 @@ class Tunnel extends EventEmitter {
    *
    * @returns {Promise<object>} the live session
    */
-  async open({ profile, mode = 'proxy', settings, ports, routing, shieldKey = null, dnsServers = null }) {
+  async open({ profile: given, mode = 'proxy', settings, ports, routing, shieldKey = null, dnsServers = null }) {
     if (this.session) throw new Error('Tunnel is already open');
     this.closing = false;
+    const profile = await this.prepareProfile(given);
 
     // The resolvers Windows hands to apps and the ones xray re-issues those
     // queries to have to be the same list, or the adapter advertises a server
