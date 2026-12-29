@@ -17,6 +17,10 @@ function makeFakes({ dispatcherFails = false, tunFails = false } = {}) {
 
   const tunNetwork = {
     applied: null,
+    route: { ifIndex: 7, nextHop: '192.168.1.1', name: 'Wi-Fi' },
+    addresses: { 'Wi-Fi': '192.168.1.20' },
+    currentDefaultRoute: async () => tunNetwork.route,
+    cardAddress: (name) => tunNetwork.addresses[name] || '',
     apply: async (opts) => {
       calls.push('tun.apply');
       if (tunFails) throw new Error('netsh refused');
@@ -51,6 +55,7 @@ function makeTunnel(fakes) {
       gateway: '10.90.90.1',
       dnsServers: ['1.1.1.1'],
     },
+    cardPollMs: 5,
   });
 }
 
@@ -210,4 +215,64 @@ test('opening twice without closing is refused', async () => {
     () => tunnel.open({ profile, mode: 'proxy', settings, ports, routing: plainRouting }),
     /already open/
   );
+});
+
+// ---- the network card changing underneath a live tunnel ----
+
+const settle = () => new Promise((r) => setTimeout(r, 40));
+
+async function openTun(fakes) {
+  const tunnel = makeTunnel(fakes);
+  const drops = [];
+  tunnel.on('dropped', (s) => drops.push(s));
+  // A real xray emits `exit` from inside stop().
+  fakes.xray.stop = async () => { fakes.calls.push('xray.stop'); fakes.xray.emit('exit', 0); };
+  const session = await tunnel.open({ profile, mode: 'tun', settings, ports, routing: plainRouting });
+  return { tunnel, drops, session };
+}
+
+test('tunnel mode names the card in use, proxy mode does not', async () => {
+  const fakes = makeFakes();
+  await openTun(fakes);
+  assert.equal(fakes.xray.starts[0].opts.outboundInterface, 'Wi-Fi');
+  assert.equal(fakes.tunNetwork.applied.defaultRoute, fakes.tunNetwork.route, 'one answer, both halves');
+
+  const plain = makeFakes();
+  await makeTunnel(plain).open({ profile, mode: 'proxy', settings, ports, routing: plainRouting });
+  assert.equal(plain.xray.starts[0].opts.outboundInterface, null);
+});
+
+test('moving to another card is a drop, so the usual reconnect takes over', async () => {
+  const fakes = makeFakes();
+  const { drops, session } = await openTun(fakes);
+  fakes.tunNetwork.addresses = { Ethernet: '10.0.0.5' };
+  fakes.tunNetwork.route = { ifIndex: 9, nextHop: '10.0.0.1', name: 'Ethernet' };
+  await settle();
+  assert.deepEqual(drops, [session]);
+});
+
+test('a card that is only away for a moment does not cost the tunnel', async () => {
+  const fakes = makeFakes();
+  const { tunnel, drops, session } = await openTun(fakes);
+  const { route, addresses } = fakes.tunNetwork;
+  // Asleep, or Wi-Fi reconnecting: no address and nowhere else to go.
+  fakes.tunNetwork.addresses = {};
+  fakes.tunNetwork.route = null;
+  await settle();
+  fakes.tunNetwork.addresses = addresses;
+  fakes.tunNetwork.route = route;
+  await settle();
+  assert.deepEqual(drops, []);
+  assert.equal(tunnel.active, session);
+});
+
+test('a closed tunnel stops watching the card', async () => {
+  const fakes = makeFakes();
+  const { tunnel, drops } = await openTun(fakes);
+  await tunnel.close();
+  let asked = 0;
+  fakes.tunNetwork.cardAddress = () => { asked++; return ''; };
+  await settle();
+  assert.equal(asked, 0);
+  assert.deepEqual(drops, []);
 });

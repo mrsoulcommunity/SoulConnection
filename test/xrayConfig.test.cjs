@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { buildXrayConfig, TUN_DNS } = require('../electron/lib/xrayConfig.cjs');
+const { compileRoutingRules } = require('../electron/lib/routing/xrayRouting.cjs');
 
 const profile = {
   id: 'p1', name: 'Tokyo', address: 'jp.example.net', port: 443,
@@ -53,4 +54,42 @@ test('tunnel mode keeps withholding AAAA answers', () => {
   // would leave the machine outside the tunnel.
   const config = buildXrayConfig(profile, { mode: 'tun', dnsServers: ['9.9.9.9'] });
   assert.equal(config.dns.queryStrategy, 'UseIPv4');
+});
+
+// ---- xray's own sockets in tunnel mode ----
+
+const cardOf = (config, tag) => {
+  const o = config.outbounds.find((x) => x.tag === tag);
+  return o && o.streamSettings && o.streamSettings.sockopt && o.streamSettings.sockopt.interface;
+};
+const lanPolicy = compileRoutingRules({ mode: 'proxy', lanDirect: true });
+
+test('in tunnel mode every exit of xray itself names the network card', () => {
+  const config = buildXrayConfig(profile, { mode: 'tun', outboundInterface: 'وای‌فای', shield: 'stream', routingRules: lanPolicy });
+  for (const tag of ['proxy', 'direct', 'shield-dialer']) assert.equal(cardOf(config, tag), 'وای‌فای', tag);
+  assert.equal(config.outbounds[0].tag, 'proxy', 'xray falls through to the first outbound');
+  assert.equal(config.outbounds[0].streamSettings.sockopt.dialerProxy, 'shield-dialer', 'the shield is kept');
+});
+
+test('without a known card, and in proxy mode, nothing is bound', () => {
+  for (const opts of [{ mode: 'tun', outboundInterface: null }, { mode: 'proxy', outboundInterface: 'Wi-Fi' }]) {
+    const config = buildXrayConfig(profile, { ...opts, routingRules: lanPolicy });
+    assert.ok(!JSON.stringify(config).includes('"interface"'));
+    assert.ok(!JSON.stringify(config).includes('direct-lan'));
+  }
+});
+
+test('a server on this machine or its LAN is not tied to the card', () => {
+  const config = buildXrayConfig({ ...profile, address: '127.0.0.1' }, { mode: 'tun', outboundInterface: 'Wi-Fi' });
+  assert.equal(cardOf(config, 'proxy'), undefined);
+  assert.equal(cardOf(config, 'direct'), 'Wi-Fi');
+});
+
+test('LAN asked for on the local proxy ports keeps an unbound exit, the tunnel adapter does not', () => {
+  const config = buildXrayConfig(profile, { mode: 'tun', outboundInterface: 'Wi-Fi', routingRules: lanPolicy });
+  assert.equal(cardOf(config, 'direct-lan'), undefined);
+  const lan = config.routing.rules.filter((r) => (r.ip || []).includes('geoip:private'));
+  assert.deepEqual(lan.map((r) => [r.inboundTag, r.outboundTag]), [
+    [['socks-in', 'http-in'], 'direct-lan'], [undefined, 'direct'],
+  ]);
 });

@@ -1,6 +1,8 @@
 'use strict';
 const net = require('net');
 const shield = require('./shield/profiles.cjs');
+const { isLocalTarget } = require('./routing/rules.cjs');
+const { LOCAL_DOMAIN_RULES } = require('./routing/xrayRouting.cjs');
 
 // A bare IP needs no DNS entry and is matched by an `ip` rule rather than a
 // `domain` one -- the distinction decides how the server gets pinned outside
@@ -223,6 +225,41 @@ function tunInbound() {
   };
 }
 
+// ---- xray's own sockets, and why they name a network card in tunnel mode ----
+//
+// Every connection xray itself opens (to the server, through `direct`, the
+// plain DNS query for the server's own name) is subject to the same routing
+// table as the rest of the machine, and in tunnel mode that table sends it
+// straight back into the adapter xray is reading from. A host route covers the
+// server's address, but nothing covered the other two: the query for the
+// server's name came back as an app's query, asked itself again, and never got
+// an answer.
+//
+// sockopt.interface (IP_UNICAST_IF on Windows) picks the card per socket,
+// whatever the routes say. It takes the adapter's NAME, not its index, and
+// looks it up on every dial. When the name cannot be found or the option is
+// refused, xray logs it and dials unbound -- which is the old behaviour, with
+// tunNetwork.cjs's host routes still in place.
+function onCard(outbound, card) {
+  const stream = outbound.streamSettings || {};
+  return { ...outbound, streamSettings: { ...stream, sockopt: { ...stream.sockopt, interface: card } } };
+}
+
+// A bound `direct` can only reach what is behind that one card. Traffic from
+// the tunnel adapter never needs more (an on-link network beats the /1 routes,
+// so it was never captured), but an app on the local proxy ports may ask for
+// localhost, a VM or a second VPN's network. Those keep an unbound exit.
+const LAN_TAG = 'direct-lan';
+function keepLanUnbound(rules) {
+  const lan = [{ domain: LOCAL_DOMAIN_RULES }, { ip: ['geoip:private'] }];
+  return rules.flatMap((r) => {
+    if (r.outboundTag !== 'direct') return [r];
+    if (r.inboundTag) return [...lan.map((m) => ({ ...r, ...m, outboundTag: LAN_TAG })), r];
+    const isLan = (r.ip || []).includes('geoip:private') || (r.domain || []).includes(LOCAL_DOMAIN_RULES[0]);
+    return isLan ? [{ ...r, inboundTag: ['socks-in', 'http-in'], outboundTag: LAN_TAG }, r] : [r];
+  });
+}
+
 // Everything both layouts share: the three outbounds, the routing rule list
 // Smart Routing compiled for us, and the optional stats API.
 function assemble(profile, opts, inbounds) {
@@ -252,11 +289,20 @@ function assemble(profile, opts, inbounds) {
   ];
   if (shieldDialer) outbounds.push(shieldDialer);
 
+  const card = tunMode ? opts.outboundInterface : null;
+  if (card) {
+    // A server on this machine or its LAN may not be behind that card at all.
+    const bound = isLocalTarget(profile.address) ? ['direct'] : ['proxy', 'direct', shield.DIALER_TAG];
+    outbounds.forEach((o, i) => { if (bound.includes(o.tag)) outbounds[i] = onCard(o, card); });
+    outbounds.push({ protocol: 'freedom', tag: LAN_TAG, settings: {} });
+  }
+
   // Falls back to the historical behaviour (LAN direct, everything else
   // through the tunnel) when no routing policy was supplied.
-  const routingRules = Array.isArray(opts.routingRules)
-    ? opts.routingRules.slice()
+  const givenRules = Array.isArray(opts.routingRules)
+    ? opts.routingRules
     : [{ type: 'field', ip: ['geoip:private'], outboundTag: 'direct' }];
+  const routingRules = card ? keepLanUnbound(givenRules) : givenRules.slice();
 
   const config = {
     log: { loglevel: opts.logLevel || 'warning' },
@@ -347,7 +393,7 @@ function assemble(profile, opts, inbounds) {
     );
     if (!hasPrivateRule) front.push({ type: 'field', ip: ['geoip:private'], outboundTag: 'direct' });
 
-    routingRules.unshift(...front);
+    routingRules.unshift(...(card ? keepLanUnbound(front) : front));
   }
 
   // Traffic stats: exposes a local gRPC StatsService that statsApi.cjs polls

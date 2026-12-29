@@ -27,8 +27,20 @@
 // eagerly left a stale `true` that swallowed the *next* one. Here it is a
 // property of the object that owns the process: an exit is a drop exactly when
 // there is a live session and we are not the ones ending it.
+//
+// THE NETWORK CARD CHANGING UNDERNEATH
+// ------------------------------------
+// In tunnel mode xray's sockets and the server's host route belong to the card
+// that carried the default route when the tunnel opened. Move from Wi-Fi to a
+// cable, or wake up on another network, and the tunnel is still "up" with
+// nothing getting out. That is a drop as well, and is turned into one: xray is
+// stopped, and the usual path (cleanup, kill switch, auto-reconnect) opens the
+// tunnel again on the card in use now. A card that comes back with the address
+// it had needs nothing -- xray looks it up by name on every dial.
 const { EventEmitter } = require('events');
 const { createSession } = require('./session.cjs');
+
+const CARD_POLL_MS = 5000;
 
 class Tunnel extends EventEmitter {
   /**
@@ -39,7 +51,7 @@ class Tunnel extends EventEmitter {
    * @param {function} deps.buildConfig   (profile, opts) => xray config
    * @param {object} deps.tunConfig       { name, address, prefixLength, gateway, dnsServers }
    */
-  constructor({ xray, tunNetwork, dispatcherHost, buildConfig, tunConfig, log = () => {} }) {
+  constructor({ xray, tunNetwork, dispatcherHost, buildConfig, tunConfig, log = () => {}, cardPollMs = CARD_POLL_MS }) {
     super();
     this.xray = xray;
     this.tunNetwork = tunNetwork;
@@ -47,6 +59,7 @@ class Tunnel extends EventEmitter {
     this.buildConfig = buildConfig;
     this.tunConfig = tunConfig;
     this.log = log;
+    this.cardPollMs = cardPollMs;
 
     this.session = null;
     this.closing = false;
@@ -78,6 +91,11 @@ class Tunnel extends EventEmitter {
     // whose answers never arrive. One value, both halves.
     const dns = (dnsServers && dnsServers.length) ? dnsServers : this.tunConfig.dnsServers;
 
+    // Asked before xray starts, because its config has to name the card.
+    const defaultRoute = mode === 'tun' ? await this.tunNetwork.currentDefaultRoute() : null;
+    const card = defaultRoute && defaultRoute.name;
+    const cardAddress = card ? this.tunNetwork.cardAddress(card) : '';
+
     const baseOpts = {
       socksPort: ports.socksPort,
       httpPort: ports.httpPort,
@@ -92,6 +110,7 @@ class Tunnel extends EventEmitter {
         ? [{ user: settings.httpUsername, pass: settings.httpPassword || '' }] : undefined,
       routingRules: routing.rules,
       dnsServers: dns,
+      outboundInterface: card,
       // Whatever the shield measured for this server on this network. Plain
       // until a tune has run, so a first connect is never delayed by it.
       shield: shieldKey,
@@ -143,6 +162,7 @@ class Tunnel extends EventEmitter {
           gateway: this.tunConfig.gateway,
           dnsServers: dns,
           serverAddress: profile.address,
+          defaultRoute,
         });
       }
 
@@ -159,6 +179,7 @@ class Tunnel extends EventEmitter {
         shieldKey,
         dispatcherActive,
       });
+      if (cardAddress) this._watchCard(this.session, card, cardAddress);
       return this.session;
     } catch (err) {
       this.xray.off('exit', onEarlyExit);
@@ -174,6 +195,25 @@ class Tunnel extends EventEmitter {
       this.closing = false;
       throw err;
     }
+  }
+
+  // Reading the address costs nothing; Windows is only asked for its default
+  // route once that has changed, and no answer means there is no network to move
+  // to yet, so the tunnel is left alone until there is.
+  _watchCard(session, card, address) {
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (this.session !== session) { clearInterval(timer); return; }
+      if (asking || this.closing || this.tunNetwork.cardAddress(card) === address) return;
+      asking = true;
+      const now = await this.tunNetwork.currentDefaultRoute();
+      asking = false;
+      if (!now || this.session !== session || this.closing) return;
+      if (this.tunNetwork.cardAddress(card) === address) return;
+      this.log(`[tunnel] network moved from ${card} to ${now.name}`);
+      await this.xray.stop();
+    }, this.cardPollMs);
+    if (timer.unref) timer.unref();
   }
 
   /**

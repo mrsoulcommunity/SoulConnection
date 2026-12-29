@@ -65,6 +65,7 @@
 const { execFile } = require('child_process');
 const net = require('net');
 const dns = require('dns');
+const os = require('os');
 
 const ADAPTER_WAIT_MS = 15000;
 const ADAPTER_POLL_MS = 250;
@@ -205,13 +206,23 @@ class TunNetwork {
    * our own routes go in. Needed to pin the server host-route to the real path.
    */
   async currentDefaultRoute() {
+    // UTF-8, because the card's name comes back too and may well be Persian.
+    // Windows ranks routes by the SUM of the two metrics, so this does as well.
+    // (`ifMetric` is only a column header: sorting by it ranks nothing.)
     const r = await this.psJson(
-      'Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue '
-      + '| Sort-Object -Property RouteMetric, ifMetric '
-      + '| Select-Object -First 1 ifIndex, NextHop, RouteMetric'
+      '[Console]::OutputEncoding=[Text.Encoding]::UTF8; '
+      + 'Get-NetRoute -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue '
+      + '| Sort-Object -Property { $_.RouteMetric + $_.InterfaceMetric } '
+      + '| Select-Object -First 1 ifIndex, NextHop, InterfaceAlias'
     );
     if (!r || !r.ifIndex) return null;
-    return { ifIndex: r.ifIndex, nextHop: r.NextHop };
+    return { ifIndex: r.ifIndex, nextHop: r.NextHop, name: r.InterfaceAlias || null };
+  }
+
+  /** The IPv4 address(es) a card holds right now; '' while it is down or gone. */
+  cardAddress(name) {
+    return (os.networkInterfaces()[name] || [])
+      .filter((a) => a.family === 'IPv4').map((a) => a.address).join(',');
   }
 
   async hasAddress(ifIndex, address) {
@@ -302,6 +313,7 @@ class TunNetwork {
     gateway = '10.90.90.1',
     dnsServers = ['1.1.1.1', '8.8.8.8'],
     serverAddress = null,
+    defaultRoute = null,
     metric = 1,
   }) {
     if (!net.isIPv4(address) || !Number.isInteger(prefixLength) || prefixLength < 1 || prefixLength > 32) {
@@ -318,7 +330,7 @@ class TunNetwork {
 
     // Captured before we touch the table, so cleanup and pinning both refer to
     // the machine's real path to the internet.
-    const def = await this.currentDefaultRoute();
+    const def = defaultRoute || await this.currentDefaultRoute();
     const serverIps = await resolveServerIps(serverAddress);
     this.log(`[tun] default via ${def ? def.nextHop + ' if' + def.ifIndex : 'unknown'}; server ips ${serverIps.join(',') || 'none'}`);
 
