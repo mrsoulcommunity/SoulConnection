@@ -23,7 +23,7 @@ Two things shape almost every decision in the codebase:
 
 | Command | What it does | Runs here? |
 | --- | --- | --- |
-| `npm test` | `node --test test/*.test.cjs` — 209 tests, no deps, no network | ✅ yes |
+| `npm test` | `node --test test/*.test.cjs` — no deps, no network | ✅ yes |
 | `npm run build:ui` | Vite build of the renderer into `dist/` | ✅ yes |
 | `npm run dev` / `npm start` | `vite build` then `electron .` | ❌ needs Windows + `bin/` |
 | `npm run dist` | `release/setup.exe` — one NSIS installer carrying x64 + ia32 | ❌ Windows |
@@ -128,7 +128,9 @@ before dying into a Persian sentence the user can act on — pure, so it is test
 | `soulPool.cjs` | the curated pool, kept out of `profiles`; two-stage funnel (cheap TCP fan-out, then real tunnels through the best few) |
 | `sessionLog.cjs` | **pure**: what a finished session is, which local day it belongs to, and what a week of them adds up to. The renderer renders this answer rather than computing its own |
 | `fetchText.cjs` | the only outbound HTTP in the app: http/https only (on redirects too), hard byte cap, Persian errors |
-| `systemProxy*.cjs`, `killSwitch.cjs`, `tunNetwork.cjs`, `elevation.cjs` | the Windows-facing edges |
+| `certPin.cjs` | `allowInsecure` for an xray that refuses it: reads the server's certificate once and pins its hash |
+| `card.cjs` | the network card's own address while the full tunnel is up, so that a measurement of another server leaves past the tunnel |
+| `systemProxy*.cjs`, `killSwitch.cjs`, `tunNetwork.cjs`, `elevation.cjs`, `startAtLogin.cjs` | the Windows-facing edges |
 
 ## Conventions
 
@@ -269,7 +271,14 @@ assert on an ordered `calls` array — so they pin *ordering, cancellation and r
 which is where the historical bugs lived. **Keep new coordination logic injectable**; if a
 change to `vpn/` cannot be tested without Windows, the dependency is in the wrong file.
 
-Renderer code and `lib/` OS edges are mostly untested. Verify those by reasoning and by
+The Windows edges are run for real by `.github/workflows/real-tunnel.yml` on a Windows
+runner: `test/real/tunnel.cjs` (tunnel, routes, IPv6, DNS, proxy, Kill Switch, with a
+stand-in ISP that says who left the machine outside the tunnel) and `test/real/app.cjs` (the
+installer over the release before, the window, a second start, a crash, uninstall). They
+change the network of the machine they run on, so they refuse to start anywhere else. Their
+logs are public: print no address and no link. They run for the branch named in the workflow.
+
+Renderer code and `lib/` OS edges are otherwise mostly untested. Verify those by reasoning and by
 running the Vite dev harness, and say plainly what you could not verify.
 
 Two things make the harness worth more than it looks:
