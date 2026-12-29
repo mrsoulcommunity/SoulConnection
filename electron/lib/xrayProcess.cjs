@@ -1,8 +1,22 @@
 'use strict';
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
+
+// An xray that outlived the app (killed in Task Manager, a crash of the main
+// process) keeps the tunnel adapter and the ports, and Tunnel Mode then fails
+// on every server until Windows is restarted. Called at start-up only, when
+// nothing of ours can be running yet; matched by the full path, so another
+// program's xray.exe is never touched.
+function killOrphans(xrayBinPath) {
+  const bin = `'${xrayBinPath.replace(/'/g, "''")}'`;
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-Process xray -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${bin} } | Stop-Process -Force`,
+    ], { windowsHide: true, timeout: 15000 }, () => resolve());
+  });
+}
 
 class XrayProcess extends EventEmitter {
   // `assetDir` is where geoip.dat/geosite.dat live. Xray looks for them next
@@ -129,4 +143,4 @@ class XrayProcess extends EventEmitter {
   }
 }
 
-module.exports = { XrayProcess };
+module.exports = { XrayProcess, killOrphans };

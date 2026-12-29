@@ -11,7 +11,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
-const { XrayProcess } = require('../electron/lib/xrayProcess.cjs');
+const { spawn } = require('node:child_process');
+const { XrayProcess, killOrphans } = require('../electron/lib/xrayProcess.cjs');
 
 // A stand-in that prints the line start() waits for and then stays alive.
 function makeFakeBinary(dir) {
@@ -27,6 +28,30 @@ function workspace() {
 }
 
 const skip = process.platform === 'win32' ? { skip: 'POSIX-only fake binary' } : {};
+
+test('an xray left by a crashed run is stopped, another program\'s is not', {
+  skip: process.platform !== 'win32' && 'Windows only',
+}, async (t) => {
+  const { dir } = workspace();
+  const start = (name) => {
+    const bin = path.join(dir, name, 'xray.exe');
+    fs.mkdirSync(path.dirname(bin));
+    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'ping.exe'), bin);
+    return { bin, proc: spawn(bin, ['-n', '60', '127.0.0.1'], { stdio: 'ignore', windowsHide: true }) };
+  };
+  const ours = start("it's ours");
+  const other = start('other');
+  t.after(async () => {
+    other.proc.kill();
+    if (other.proc.exitCode === null && other.proc.signalCode === null) await once(other.proc, 'exit');
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  const exited = once(ours.proc, 'exit');
+  await killOrphans(ours.bin);
+  await exited;
+  assert.equal(other.proc.exitCode, null);
+});
 
 test('a process killed by a signal is not still "running"', skip, async (t) => {
   const { dir, bin, work } = workspace();
